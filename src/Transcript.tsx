@@ -9,7 +9,7 @@ import { CopyText, Diff, PineMark } from './common'
 function toolSummary(args: string) {
   try {
     const parsed = JSON.parse(args)
-    return String(parsed.path ?? parsed.command ?? parsed.pattern ?? '')
+    return String(parsed.path ?? parsed.command ?? parsed.pattern ?? parsed.query ?? parsed.url ?? '')
   } catch { return args.split('\n')[0] }
 }
 

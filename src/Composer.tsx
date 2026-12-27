@@ -3,18 +3,18 @@ import {
   ArrowUp, Box, Check, ChevronDown, Clock3, CornerUpRight, FileText, Folder, FolderPlus, Gauge, GitFork,
   MessageCircle, Paperclip, Search, Square, Star, X,
 } from 'lucide-react'
-import { isAsk, type Attachment, type Repository } from '../shared/protocol'
+import { isProjectChat, type Attachment, type Repository } from '../shared/protocol'
 import { defaultForDraft, readModelDefault, writeModelDefault } from './modelDefault'
 import { isDraft, nameOf, reason, type Pine, type Workspace } from './usePine'
 
 const workspaces = [
   { mode: 'worktree', label: 'New worktree', Icon: GitFork, hint: 'Create a separate branch from HEAD on send' },
-  { mode: 'ask', label: 'Ask', Icon: MessageCircle, hint: 'Read files here without edits, commands or a new worktree' },
+  { mode: 'chat', label: 'Chat', Icon: MessageCircle, hint: 'Read files and search the web. No edits or commands.' },
   { mode: 'local', label: 'Current folder', Icon: Folder, hint: 'Edit files directly in this folder' },
 ] as const
 
 function workspaceHint(workspace?: Workspace, repo?: Repository | null) {
-  if (workspace === 'ask') return 'Read only · no shell'
+  if (workspace === 'chat') return 'Read only · Web access'
   if (repo && !repo.hasHead) return 'Commit first to enable worktrees'
   if (workspace === 'local') return 'Edits here are shared'
   if (workspace === 'worktree') return repo?.changes.length ? 'Excludes uncommitted changes' : 'From HEAD on first send'
@@ -210,7 +210,7 @@ export function Composer({ pine, repo, folders, pick }: {
         </div>)}
       </div>}
       <textarea ref={input} rows={2} aria-label="Message Pi"
-        placeholder={isAsk(task.id) ? 'Ask about this project…' : task.cwd ? 'Describe a task for Pi…' : 'Message Pi…'}
+        placeholder={isProjectChat(task.id) ? 'Chat about this project…' : task.cwd ? 'Describe a task for Pi…' : 'Message Pi…'}
         value={task.draft ?? ''} onChange={e => update({ draft: e.target.value })}
         onPaste={e => {
           if (e.clipboardData.files.length) {
@@ -322,7 +322,9 @@ export function Composer({ pine, repo, folders, pick }: {
           })}
         </div>}
       </div>}
-      <span className="truncate">{task.cwd ? workspaceHint(workspace, repo) : 'No file or shell access'}</span>
+      <span className="truncate" title={!task.cwd || workspace === 'chat' ? 'Web searches and page URLs are sent to Exa.' : undefined}>
+        {task.cwd ? workspaceHint(workspace, repo) : 'Web access · No local files or shell'}
+      </span>
     </div>}
     {isDraft(task) && task.error && <p className="error" role="alert">{task.error}</p>}
   </div>

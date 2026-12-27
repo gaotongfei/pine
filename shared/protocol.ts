@@ -1,7 +1,7 @@
 export type Folder = string | null
 
-// Like pine-chat-, this prefix keeps the tool policy intact across Pi history reloads.
-export const isAsk = (id: string) => id.startsWith('pine-ask-')
+// Keep the original Ask prefix so saved project chats stay read-only across reloads.
+export const isProjectChat = (id: string) => id.startsWith('pine-ask-')
 
 export interface Thread {
   id: string
