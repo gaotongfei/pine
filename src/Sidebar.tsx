@@ -20,8 +20,8 @@ export function Origin({ task }: { task: Task }) {
   return <span className="origin" title="Created in Pine">Pine</span>
 }
 
-export function WorktreeTag({ path }: { path?: string }) {
-  return path ? <span className="worktree-tag truncate" title={path}>{nameOf(path)}</span> : null
+export function WorktreeTag({ tree }: { tree: ReturnType<Pine['worktreeOf']> }) {
+  return tree ? <span className="worktree-tag truncate" title={`${tree.label}\n${tree.path}`}>{tree.label}</span> : null
 }
 
 function TaskIcon({ t }: { t: Task }) {
@@ -54,7 +54,7 @@ export function Sidebar({ pine, folders, ordered, pick, collapse, settings, sear
     return <button key={t.id} ref={active ? activeRow : undefined} title={tooltip}
       className={'nav task ' + (active ? 'active' : '')} onClick={() => openTask(t)}>
       <TaskIcon t={t}/><span className="truncate">{draft && t.draft ? t.draft : t.title}</span>
-      <WorktreeTag path={worktreeOf(t)}/>
+      <WorktreeTag tree={worktreeOf(t)}/>
       {!draft && <time>{ago(t.updated)}</time>}
     </button>
   }
@@ -152,7 +152,7 @@ export function SearchDialog({ ordered, folders, pine, close, initial = '' }: {
           ref={index === i ? activeRow : undefined} onClick={() => choose(item)}>
           {folder ? <Folder/> : <TaskIcon t={item}/>}
           <span className="truncate">{folder ? 'New task in ' + nameOf(item) : item.title}</span>
-          {!folder && <><WorktreeTag path={pine.worktreeOf(item)}/><Origin task={item}/></>}
+          {!folder && <><WorktreeTag tree={pine.worktreeOf(item)}/><Origin task={item}/></>}
           <small className="truncate">{folder ? item : item.cwd ? nameOf(pine.projectOf(item.cwd)) : 'Chat'}</small>
         </button>
       })}

@@ -40,7 +40,11 @@ function App() {
     const folder = cwd
     let stale = false
     function load() {
-      request('git', folder).then(repo => { if (!stale) setGit({ cwd: folder, repo }) }).catch(e => {
+      request('git', folder).then(repo => {
+        if (stale) return
+        setGit({ cwd: folder, repo })
+        if (repo) pine.syncBranches(repo.trees)
+      }).catch(e => {
         if (stale) return
         setGit(undefined)
         setError(reason(e))
@@ -107,7 +111,7 @@ function App() {
         <div className="crumbs" data-tauri-drag-region>
           {cwd ? <>
             <Folder/><span className="truncate" title={cwd}>{nameOf(projectOf(cwd))}</span>
-            <WorktreeTag path={pine.worktreeOf(task)}/><ChevronRight/>
+            <WorktreeTag tree={pine.worktreeOf(task)}/><ChevronRight/>
           </> : <MessageCircle/>}
           <strong className="truncate">{task.title}</strong>
           {isAsk(task.id) && <span className="origin">Ask · read only</span>}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Attachment, Catalog, Folder, Line, Project, SendMode, Thread, Update } from '../shared/protocol'
+import type { Attachment, Catalog, Folder, Line, Project, Repository, SendMode, Thread, Update } from '../shared/protocol'
 import { connect, notify, request } from './bridge'
 
 export type Workspace = 'worktree' | 'ask' | 'local'
@@ -78,7 +78,24 @@ export function usePine(pinned: string[]) {
   }
 
   const projectOf = (cwd: string) => projects[cwd]?.root ?? cwd
-  const worktreeOf = (t: Task) => t.cwd ? projects[t.cwd]?.worktree : undefined
+  function worktreeOf(t: Task) {
+    const project = t.cwd ? projects[t.cwd] : undefined
+    if (project?.worktree) return { path: project.worktree, label: project.branch ?? nameOf(project.worktree) }
+  }
+
+  function syncBranches(trees: Repository['trees']) {
+    // Git lists the main checkout first, even when refreshing from a linked worktree.
+    const root = trees[0]?.path
+    const branches = new Map(trees.map(tree => [tree.path, tree.branch]))
+    setProjects(old => {
+      const next = { ...old }
+      for (const [cwd, project] of Object.entries(old)) {
+        if (project.root !== root || !project.worktree) continue
+        next[cwd] = { ...project, branch: branches.get(project.worktree) }
+      }
+      return next
+    })
+  }
 
   async function resolveProjects(paths: string[]) {
     const info = await request('projects', [...new Set(paths)])
@@ -252,7 +269,7 @@ export function usePine(pinned: string[]) {
   return {
     task, tasks, model, models, catalog, level, loading, fatal, error,
     update: (changes: Partial<Task>) => patch(active, changes),
-    refresh, newTask, openTask, send, stop, setError, projectOf, worktreeOf,
+    refresh, newTask, openTask, send, stop, setError, projectOf, worktreeOf, syncBranches,
   }
 }
 
