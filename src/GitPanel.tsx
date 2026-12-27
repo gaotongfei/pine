@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react'
+import { ArrowUpRight, Check, ChevronRight, GitBranch, GitFork, LoaderCircle, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import type { Change, GitAction, Repository } from '../shared/protocol'
+import { request } from './bridge'
+import { Close, Diff } from './common'
+import { reason } from './usePine'
+
+function FileDiff({ file, cwd }: { file: Change; cwd: string }) {
+  const [open, set] = useState(false)
+  const [text, show] = useState<string>()
+  useEffect(() => {
+    if (!open) return
+    let stale = false
+    request('patch', { cwd, path: file.path }).then(value => {
+      if (!stale) show(value || 'No text changes')
+    }).catch(e => { if (!stale) show(reason(e)) })
+    return () => { stale = true }
+  }, [open, cwd, file])
+  return <div className="file-diff">
+    <button className="nav" title={file.path} onClick={() => set(!open)}>
+      <ChevronRight className={open ? 'expanded' : ''}/><span className="truncate">{file.path}</span>
+      <code className={file.status.includes('D') ? 'danger' : 'mint'}>{file.status === '??' ? 'U' : file.status}</code>
+    </button>
+    {open && (text ? <Diff text={text}/> : <div className="hint">Loading diff…</div>)}
+  </div>
+}
+
+type Props = {
+  cwd: string; repo: Repository; changes: boolean
+  refresh: () => void; close: () => void; open: (path: string) => void; removed: (path: string) => void
+}
+
+export function GitPanel({ cwd, repo, changes, refresh, close, open, removed }: Props) {
+  const [form, setForm] = useState<'create' | 'addTree'>()
+  const [value, setValue] = useState('')
+  const [confirm, setConfirm] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function run(action: GitAction['action'], value: string) {
+    setError('')
+    setBusy(true)
+    try {
+      const path = await request('manage', { cwd, action, value })
+      setForm(undefined)
+      setConfirm(undefined)
+      setValue('')
+      if (action === 'removeTree') removed(value)
+      if (action === 'addTree') open(path)
+      else refresh()
+    } catch (e) { setError(reason(e)) }
+    finally { setBusy(false) }
+  }
+  function newForm(action: typeof form) {
+    setValue('')
+    setForm(action)
+    setError('')
+  }
+  return <aside className="git-panel">
+    <div className="panel-header">
+      <strong>{changes ? 'Changes' : 'Branches & worktrees'}</strong>
+      {busy && <LoaderCircle className="spin"/>}
+      <button className="icon push" title="Refresh Git" onClick={refresh}><RefreshCw/></button>
+      <Close onClick={close}/>
+    </div>
+    <div className="panel-body">
+      {changes ? <>
+        <div className="hint">{repo.changes.length ? 'All uncommitted changes in this worktree' : 'Working tree clean'}</div>
+        {repo.changes.map(file => <FileDiff key={file.path} file={file} cwd={cwd}/>)}
+      </> : <>
+        <div className="section-label">Local branches<button className="icon" title="New branch" onClick={() => newForm('create')}><Plus/></button></div>
+        <div className="branch-list">
+          {[repo.branch, ...repo.branches.filter(b => b !== repo.branch)].map(b => <button key={b} className="nav"
+            disabled={busy || b === repo.branch} onClick={() => run('switch', b)}>
+            <GitBranch/><span className="truncate">{b}</span>{b === repo.branch && <Check className="mint push"/>}
+          </button>)}
+        </div>
+        <div className="section-label">Worktrees<button className="icon" title="New worktree" onClick={() => newForm('addTree')}><Plus/></button></div>
+        {repo.trees.map((tree, i) => <div key={tree.path} className="tree">
+          <div className="row">
+            <button title={tree.path} className="nav" disabled={tree.path === repo.root || busy} onClick={() => open(tree.path)}>
+              <GitFork/><span className="truncate">{tree.branch}<small className="truncate">{tree.path}</small></span>
+              {tree.path !== repo.root && <ArrowUpRight/>}
+            </button>
+            {i > 0 && tree.path !== repo.root && <button className="icon" title="Remove worktree" onClick={() => setConfirm(tree.path)}><Trash2/></button>}
+          </div>
+          {tree.path === confirm && <div className="confirm">Remove this worktree from disk? The branch will be kept.
+            <div className="row">
+              <button className="btn" onClick={() => setConfirm(undefined)}>Cancel</button>
+              <button className="btn danger" disabled={busy} onClick={() => run('removeTree', tree.path)}>Remove</button>
+            </div>
+          </div>}
+        </div>)}
+        {form ? <form onSubmit={e => { e.preventDefault(); void run(form, value.trim()) }}>
+          <strong>{form === 'create' ? 'Create and switch branch' : 'Create worktree'}</strong>
+          <input autoFocus placeholder="Branch name" value={value} onChange={e => setValue(e.target.value)}/>
+          {form === 'addTree' && <p>Open a sibling folder for this branch. A missing branch will be created from HEAD.</p>}
+          <div className="row"><button type="button" className="btn" onClick={() => newForm(undefined)}>Cancel</button>
+            <button className="btn solid" disabled={!value.trim() || busy}>Create</button></div>
+        </form> : <div className="row actions">
+          <button className="btn" onClick={() => newForm('create')}><Plus/>Branch</button>
+          <button className="btn" onClick={() => newForm('addTree')}><Plus/>Worktree</button>
+        </div>}
+        {error && <p className="error">{error}</p>}
+      </>}
+    </div>
+  </aside>
+}

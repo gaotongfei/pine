@@ -1,0 +1,379 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+// Real Pi SDK against a local streaming endpoint. Never load the user's
+// extensions, credentials, projects or history in this suite.
+const previous = process.cwd()
+const root = mkdtempSync(join(tmpdir(), 'pine-sdk-'))
+process.chdir(root)
+process.env.HOME = root
+process.env.PI_CODING_AGENT_DIR = join(root, 'agent')
+delete process.env.PI_CODING_AGENT_SESSION_DIR
+const dir = process.env.PI_CODING_AGENT_DIR
+const project = join(root, 'project')
+mkdirSync(project)
+mkdirSync(dir)
+writeFileSync(join(dir, 'AGENTS.md'), 'global-context-marker')
+writeFileSync(join(project, 'AGENTS.md'), 'project-context-marker')
+writeFileSync(join(project, 'answer.txt'), 'project-file-marker')
+
+const requests = []
+const resumeRead = Promise.withResolvers()
+const titleRequests = []
+const releaseTitle = Promise.withResolvers()
+const server = createServer(async (req, res) => {
+  let raw = ''
+  for await (const chunk of req) raw += chunk
+  const body = JSON.parse(raw)
+  const last = body.messages.at(-1)
+  const text = typeof last.content === 'string' ? last.content : last.content[0]?.text
+  const naming = /session title/i.test(body.messages[0].content)
+  if (naming) titleRequests.push(body)
+  else requests.push(body)
+  if (naming && text === 'title unavailable') {
+    res.writeHead(400)
+    res.end('Title request failed')
+    return
+  }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  function send(delta, finish_reason = null) {
+    const choices = [{ index: 0, delta, finish_reason }]
+    res.write('data: ' + JSON.stringify({ id: 'test', model: 'tiny', choices }) + '\n\n')
+  }
+  if (naming) {
+    if (text === 'slow title') await releaseTitle.promise
+    send({ role: 'assistant', content: '  “' })
+    send({ content: 'First   request summary”  ' })
+    send({}, 'stop')
+  } else if (last.role === 'user' && text?.startsWith('write: ')) {
+    send({ role: 'assistant', tool_calls: [{
+      index: 0, id: 'call_write', type: 'function',
+      function: { name: 'write', arguments: JSON.stringify({ path: 'answer.txt', content: text.slice(7) }) },
+    }] })
+    send({}, 'tool_calls')
+  } else if (last.role === 'user' && (text === 'please read' || text === 'pause then read')) {
+    if (text === 'pause then read') {
+      send({ role: 'assistant', content: 'Reading…' })
+      await resumeRead.promise
+    }
+    send({ role: 'assistant', tool_calls: [{
+      index: 0, id: 'call_read', type: 'function',
+      function: { name: 'read', arguments: '{"path":"answer.txt"}' },
+    }] })
+    send({}, 'tool_calls')
+  } else {
+    send({ role: 'assistant', content: 'Hello ' })
+    if (text === 'wait for stop') return
+    send({ content: 'there!' })
+    send({}, 'stop')
+  }
+  res.end('data: [DONE]\n\n')
+})
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+after(() => {
+  server.closeAllConnections()
+  server.close()
+  process.chdir(previous)
+  rmSync(root, { recursive: true, force: true })
+})
+writeFileSync(join(dir, 'models.json'), JSON.stringify({
+  providers: { 'pine-test': {
+    api: 'openai-completions', apiKey: 'local', baseUrl: 'http://127.0.0.1:' + server.address().port + '/v1',
+    models: [{ id: 'tiny', name: 'Local test', input: ['text', 'image'] }],
+  } },
+}))
+writeFileSync(join(dir, 'settings.json'), JSON.stringify({
+  defaultProvider: 'pine-test', defaultModel: 'tiny', retry: { enabled: false },
+}))
+
+const { pi } = await import('../bridge-dist/bridge/sdk.js')
+const { prompt, history, list, stop, catalog, runningFolders } = await import('../bridge-dist/bridge/sessions.js')
+const { projects, repository } = await import('../bridge-dist/bridge/git.js')
+function input(cwd, text) {
+  const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
+  return { id, cwd, model: 'pine-test/tiny', level: 'off', text, attachments: [] }
+}
+
+test('standalone sessions stream, accept explicit attachments, and never receive tools or context files', { timeout: 12000 }, async () => {
+  const models = await catalog()
+  assert.equal(models.defaultModel, 'pine-test/tiny')
+  const message = input(null, 'summarize')
+  message.attachments.push({ name: 'note.txt', mime: 'text/plain', content: 'user-provided-note' })
+  const events = []
+  const named = Promise.withResolvers()
+  await prompt(message, e => {
+    events.push(e)
+    if (e.type === 'title') named.resolve(e)
+  })
+  assert.deepEqual(await named.promise, { id: message.id, type: 'title', text: 'First request summary' })
+  assert.equal(titleRequests.length, 1)
+  const naming = titleRequests[0]
+  assert.equal(naming.model, 'tiny')
+  assert.equal(naming.tools?.length ?? 0, 0)
+  assert.match(JSON.stringify(naming.messages.at(-1)), /summarize.*note\.txt/)
+  assert.doesNotMatch(JSON.stringify(naming.messages), /context-marker|user-provided-note/)
+  assert.ok(events.some(e => e.type === 'delta' && e.text.includes('Hello')))
+  assert.equal(requests.at(-1).tools?.length ?? 0, 0)
+  const transcript = JSON.stringify(requests.at(-1).messages)
+  assert.match(transcript, /user-provided-note/)
+  assert.doesNotMatch(transcript, /context-marker/)
+  const threads = await list()
+  const saved = threads.find(t => t.id === message.id)
+  assert.equal(saved.pine, true)
+  assert.equal(saved.cwd, null)
+  assert.equal(saved.title, 'First request summary')
+  assert.deepEqual(history(saved.id).lines.map(line => line.role), ['user', 'assistant'])
+  assert.equal(history(saved.id).lines.at(-1).text, 'Hello there!')
+  const next = await prompt({ ...message, attachments: [], text: 'follow up' }, () => {})
+  assert.equal(next.title, saved.title)
+  assert.equal(titleRequests.length, 1)
+  assert.equal(history(saved.id).lines.filter(l => l.role === 'user').length, 2)
+  await assert.rejects(prompt({ ...message, cwd: project }, () => {}), /folder/)
+})
+
+test('a slow project title does not block replies or lose a follow-up', { timeout: 12000 }, async () => {
+  const message = input(project, 'slow title')
+  const named = Promise.withResolvers()
+  await prompt(message, e => { if (e.type === 'title') named.resolve(e.text) })
+  await prompt({ ...message, text: 'next question' }, () => {})
+  releaseTitle.resolve()
+  assert.equal(await named.promise, 'First request summary')
+  assert.equal((await list()).find(t => t.id === message.id).title, 'First request summary')
+  assert.deepEqual(history(message.id).lines.map(l => l.text), ['slow title', 'Hello there!', 'next question', 'Hello there!'])
+})
+
+test('a failed title request leaves the reply and session usable', { timeout: 12000 }, async () => {
+  const message = input(null, 'title unavailable')
+  const named = Promise.withResolvers()
+  await prompt(message, e => { if (e.type === 'title') named.resolve(e.text) })
+  assert.equal(await named.promise, message.text)
+  assert.equal(history(message.id).lines.at(-1).text, 'Hello there!')
+  const count = titleRequests.length
+  await prompt({ ...message, text: 'try again' }, () => {})
+  assert.equal(titleRequests.length, count)
+})
+
+test('an image-only chat sends the image to the agent and just its name for the title', { timeout: 12000 }, async () => {
+  const message = input(null, '')
+  const content = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGElEQVQoz2NkaGAgCTCRpnxUw6iGoaQBALsfAKDLA616AAAAAElFTkSuQmCC'
+  message.attachments.push({ name: 'dot.png', mime: 'image/png', content })
+  const named = Promise.withResolvers()
+  await prompt(message, e => { if (e.type === 'title') named.resolve(e.text) })
+  assert.equal(await named.promise, 'First request summary')
+  const naming = JSON.stringify(titleRequests.at(-1).messages)
+  assert.match(naming, /dot\.png/)
+  assert.doesNotMatch(naming, /image_url|base64/)
+  const user = requests.at(-1).messages.at(-1)
+  assert.ok(user.content.some(part => part.type === 'image_url' && part.image_url.url.startsWith('data:image/png;base64,')))
+  assert.equal(history(message.id).lines[0].images.length, 1)
+})
+
+test('project sessions use their own working folder and record tool calls', async () => {
+  const message = input(project, 'please read')
+  const events = []
+  await prompt(message, e => events.push(e))
+  assert.ok(requests.at(-1).tools.some(tool => tool.function.name === 'read'))
+  assert.match(JSON.stringify(requests.at(-1).messages), /project-context-marker/)
+  assert.match(JSON.stringify(requests.at(-1).messages), /project-file-marker/)
+  assert.ok(events.some(e => e.type === 'line' && e.line.role === 'tool' && e.line.output))
+  const lines = history(message.id).lines
+  assert.equal(lines.filter(line => line.role === 'tool').length, 1)
+  assert.match(lines.find(line => line.role === 'tool').args, /answer.txt/)
+})
+
+function gitProject() {
+  const cwd = mkdtempSync(join(process.cwd(), 'task repo '))
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd })
+  git('init', '-q', '-b', 'main')
+  const folder = join(cwd, 'app src')
+  mkdirSync(folder)
+  writeFileSync(join(folder, 'answer.txt'), 'committed')
+  git('add', '.')
+  git('-c', 'user.name=Pine', '-c', 'user.email=pine@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'initial')
+  writeFileSync(join(folder, 'answer.txt'), 'local changes')
+  return { cwd, folder }
+}
+
+test('parallel tasks write to independent worktrees and resume in the same subfolder', async () => {
+  const { cwd, folder } = gitProject()
+  async function edit(content) {
+    const message = { ...input(folder, 'write: ' + content), newWorktree: true }
+    const events = []
+    await prompt(message, e => {
+      events.push(e)
+      if (e.type === 'worktree') {
+        assert.ok(runningFolders().includes(e.cwd))
+        assert.equal(readFileSync(join(e.cwd, 'answer.txt'), 'utf8'), 'committed')
+      }
+    })
+    const tree = events[0]
+    assert.equal(tree.type, 'worktree')
+    assert.equal(tree.project.root, cwd)
+    assert.equal(tree.cwd, join(tree.project.worktree, 'app src'))
+    assert.equal(readFileSync(join(tree.cwd, 'answer.txt'), 'utf8'), content)
+    return tree
+  }
+  const [a, b] = await Promise.all([edit('one'), edit('two')])
+  assert.notEqual(a.cwd, b.cwd)
+  assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
+  const repo = await repository(cwd)
+  assert.equal(repo.branch, 'main')
+  assert.equal(new Set(repo.trees.map(t => t.branch)).size, 3)
+  assert.deepEqual(await projects([a.cwd, b.cwd]), { [a.cwd]: a.project, [b.cwd]: b.project })
+  const threads = await list()
+  assert.equal(threads.find(t => t.id === a.id).cwd, a.cwd)
+  const next = { ...input(a.cwd, 'please read'), id: a.id }
+  await prompt(next, () => {})
+  assert.match(history(a.id).lines.filter(l => l.role === 'tool').at(-1).output, /one/)
+  await assert.rejects(prompt({ ...next, cwd: folder }, () => {}), /folder/)
+  await assert.rejects(prompt({ ...next, newWorktree: true }, () => {}), /new project task/)
+  assert.equal((await repository(cwd)).trees.length, 3)
+})
+
+test('Ask reads uncommitted files without a worktree or editing tools, including after reload', async () => {
+  const { cwd, folder } = gitProject()
+  const message = { ...input(folder, 'please read'), id: 'pine-ask-' + randomUUID() }
+  await prompt(message, () => {})
+  assert.match(JSON.stringify(requests.at(-1).messages), /local changes/)
+  assert.deepEqual(requests.at(-1).tools.map(t => t.function.name).sort(), ['find', 'grep', 'ls', 'read'])
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /context-marker/)
+  assert.equal((await list()).find(t => t.id === message.id).cwd, folder)
+  await prompt({ ...message, text: 'write: forbidden' }, () => {})
+  assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
+  await assert.rejects(prompt({ ...message, newWorktree: true }, () => {}), /new project task/)
+  assert.equal((await repository(cwd)).trees.length, 1)
+})
+
+test('failed worktree setup never runs the agent in the source checkout', async () => {
+  const { cwd } = gitProject()
+  const folder = join(cwd, 'untracked')
+  mkdirSync(folder)
+  const message = input(folder, 'write: in place')
+  const count = requests.length
+  await assert.rejects(prompt({ ...message, newWorktree: true }, () => {}), /not in HEAD/)
+  assert.equal(requests.length, count)
+  assert.deepEqual(runningFolders(), [])
+  assert.throws(() => history(message.id), /Session not found/)
+  // The user can explicitly retry in the current folder without creating a worktree.
+  await prompt(message, () => {})
+  assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'in place')
+  assert.equal((await repository(cwd)).trees.length, 1)
+})
+
+test('Pi sessions resume in place and retain their original provenance', async () => {
+  const manager = pi.SessionManager.create(project)
+  manager.appendMessage({ role: 'user', content: 'created in CLI', timestamp: Date.now() })
+  const id = manager.getSessionId()
+  const before = (await list()).find(t => t.id === id)
+  assert.equal(before.pine, false)
+  assert.equal(before.title, 'created in CLI')
+  const count = titleRequests.length
+  await prompt({ ...input(project, 'resume in Pine'), id }, () => {})
+  assert.equal(titleRequests.length, count)
+  assert.equal(history(id).lines.at(-1).text, 'Hello there!')
+  const resumed = (await list()).find(t => t.id === id)
+  assert.equal(resumed.pine, false)
+  assert.equal(resumed.title, before.title)
+})
+
+test('an external Pi reply appears after the last tool result without reindexing sessions', async () => {
+  const cli = pi.SessionManager.create(project)
+  const id = cli.getSessionId()
+  const timestamp = Date.now()
+  cli.appendMessage({ role: 'user', content: 'test history', timestamp })
+  cli.appendMessage({ role: 'assistant', content: [
+    { type: 'toolCall', id: 'call_1', name: 'read', arguments: { path: 'answer.txt' } },
+  ], stopReason: 'toolUse', timestamp })
+  cli.appendMessage({ role: 'toolResult', toolCallId: 'call_1', toolName: 'read',
+    content: [{ type: 'text', text: 'file contents' }], timestamp })
+  await list()
+  const snapshot = history(id)
+  assert.equal(snapshot.lines.at(-1).role, 'tool')
+  assert.equal(history(id, snapshot.version), null)
+  cli.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Final answer' }], stopReason: 'stop', timestamp })
+  const fresh = history(id, snapshot.version)
+  assert.deepEqual(fresh.lines.map(line => line.role), ['user', 'tool', 'assistant'])
+  assert.equal(fresh.lines.at(-1).text, 'Final answer')
+  assert.equal(history(id, fresh.version), null)
+})
+
+test('steering is the default and takes priority over queued follow-ups after a tool call', { timeout: 12000 }, async t => {
+  const first = input(project, 'pause then read')
+  const events = []
+  const ready = Promise.withResolvers()
+  const start = requests.length
+  const waiting = prompt(first, e => {
+    events.push(e)
+    if (e.type === 'delta') ready.resolve()
+  })
+  t.after(() => resumeRead.resolve())
+  await ready.promise
+  const send = next => prompt({ ...first, ...next }, () => {})
+  assert.equal(await send({ text: 'afterwards', mode: 'queue' }), null)
+  assert.equal(await send({ text: 'use this', attachments: [{ name: 'hint.txt', mime: 'text/plain', content: 'hint-marker' }] }), null)
+  assert.equal(requests.length, start + 1)
+  assert.deepEqual(events.findLast(e => e.type === 'queue'), { id: first.id, type: 'queue', steering: ['use this\n↳ hint.txt'], followUp: ['afterwards'] })
+  resumeRead.resolve()
+  assert.equal((await waiting).stopped, false)
+  const calls = requests.slice(start)
+  assert.equal(calls.length, 3)
+  assert.equal(calls[1].messages.at(-2).role, 'tool')
+  assert.match(JSON.stringify(calls[1].messages.at(-1)), /hint-marker/)
+  assert.doesNotMatch(JSON.stringify(calls[1].messages), /afterwards/)
+  assert.match(JSON.stringify(calls[2].messages.at(-1)), /afterwards/)
+  const lines = events.filter(e => e.type === 'line').map(e => e.line)
+  assert.deepEqual(lines.filter(l => l.role === 'user').map(l => l.text), ['pause then read', 'use this\n↳ hint.txt', 'afterwards'])
+  assert.deepEqual(events.findLast(e => e.type === 'queue'), { id: first.id, type: 'queue', steering: [], followUp: [] })
+  assert.deepEqual(history(first.id).lines.map(l => l.role), ['user', 'assistant', 'tool', 'user', 'assistant', 'user', 'assistant'])
+})
+
+test('interrupt aborts the live stream and sends immediately in the same chat without dropping queued work', { timeout: 12000 }, async () => {
+  const first = input(null, 'wait for stop')
+  const ready = Promise.withResolvers()
+  const events = []
+  const waiting = prompt(first, e => {
+    events.push(e)
+    if (e.type === 'delta') ready.resolve()
+  })
+  await ready.promise
+  await prompt({ ...first, mode: 'queue', text: 'later' }, () => {})
+  assert.equal(await prompt({ ...first, mode: 'interrupt', text: 'change course' }, () => {}), null)
+  assert.equal((await waiting).stopped, false)
+  const lines = history(first.id).lines
+  assert.deepEqual(lines.filter(l => l.role === 'user').map(l => l.text), ['wait for stop', 'change course', 'later'])
+  assert.equal(lines.at(-1).text, 'Hello there!')
+  assert.equal(events.filter(e => e.type === 'line' && e.line.role === 'user').length, 3)
+  assert.equal(requests.at(-1).tools?.length ?? 0, 0)
+})
+
+test('a send during startup waits for the session instead of starting another one', { timeout: 12000 }, async () => {
+  const first = input(null, 'start')
+  const waiting = prompt(first, () => {})
+  const queued = prompt({ ...first, text: 'next', mode: 'queue' }, () => {})
+  assert.equal(await queued, null)
+  assert.equal((await waiting).stopped, false)
+  assert.deepEqual(history(first.id).lines.map(l => l.text), ['start', 'Hello there!', 'next', 'Hello there!'])
+})
+
+test('different agents run concurrently, but a session cannot change folder or model; stop only cancels its target', { timeout: 12000 }, async () => {
+  const slow = input(project, 'wait for stop')
+  const ready = Promise.withResolvers()
+  const waiting = prompt(slow, event => { if (event.type === 'delta') ready.resolve() })
+  await ready.promise
+  await assert.rejects(prompt({ ...slow, cwd: null }, () => {}), /folder/)
+  await assert.rejects(prompt({ ...slow, model: 'other/model', mode: 'interrupt' }, () => {}), /model/)
+  await prompt({ ...slow, text: 'do not run', mode: 'queue' }, () => {})
+  const other = input(project, 'fast')
+  const done = await prompt(other, () => {})
+  assert.equal(done.stopped, false)
+  await stop(slow.id)
+  assert.equal((await waiting).stopped, true)
+  assert.deepEqual(history(slow.id).lines.filter(l => l.role === 'user').map(l => l.text), ['wait for stop'])
+  assert.equal(history(other.id).lines.at(-1).text, 'Hello there!')
+})
