@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { after, test } from 'node:test'
 
 // Real Pi SDK against a local streaming endpoint. Never load the user's
@@ -27,6 +27,8 @@ const requests = []
 const resumeRead = Promise.withResolvers()
 const titleRequests = []
 const releaseTitle = Promise.withResolvers()
+const namingWorktree = Promise.withResolvers()
+const releaseWorktreeTitle = Promise.withResolvers()
 const server = createServer(async (req, res) => {
   let raw = ''
   for await (const chunk of req) raw += chunk
@@ -48,8 +50,12 @@ const server = createServer(async (req, res) => {
   }
   if (naming) {
     if (text === 'slow title') await releaseTitle.promise
+    if (text === 'stop before checkout') {
+      namingWorktree.resolve()
+      await releaseWorktreeTitle.promise
+    }
     send({ role: 'assistant', content: '  “' })
-    send({ content: 'First   request summary”  ' })
+    send({ content: text.startsWith('write: ') ? 'Update   answer.txt / output!”  ' : 'First   request summary”  ' })
     send({}, 'stop')
   } else if (last.role === 'user' && text?.startsWith('write: ')) {
     send({ role: 'assistant', tool_calls: [{
@@ -200,8 +206,9 @@ function gitProject() {
   return { cwd, folder }
 }
 
-test('parallel tasks write to independent worktrees and resume in the same subfolder', async () => {
+test('parallel tasks reuse their AI titles for unique worktrees and resume in the same subfolder', async () => {
   const { cwd, folder } = gitProject()
+  const before = titleRequests.length
   async function edit(content) {
     const message = { ...input(folder, 'write: ' + content), newWorktree: true }
     const events = []
@@ -227,13 +234,49 @@ test('parallel tasks write to independent worktrees and resume in the same subfo
   assert.equal(new Set(repo.trees.map(t => t.branch)).size, 3)
   assert.deepEqual(await projects([a.cwd, b.cwd]), { [a.cwd]: a.project, [b.cwd]: b.project })
   const threads = await list()
-  assert.equal(threads.find(t => t.id === a.id).cwd, a.cwd)
+  for (const tree of [a, b]) {
+    const name = basename(tree.project.worktree)
+    assert.match(name, /^update-answer-txt-output-[a-f0-9]{8}$/)
+    assert.equal(repo.trees.find(t => t.path === tree.project.worktree).branch, name)
+    const saved = threads.find(t => t.id === tree.id)
+    assert.equal(saved.cwd, tree.cwd)
+    assert.equal(saved.title, 'Update answer.txt / output!')
+  }
   const next = { ...input(a.cwd, 'please read'), id: a.id }
   await prompt(next, () => {})
   assert.match(history(a.id).lines.filter(l => l.role === 'tool').at(-1).output, /one/)
   await assert.rejects(prompt({ ...next, cwd: folder }, () => {}), /folder/)
   await assert.rejects(prompt({ ...next, newWorktree: true }, () => {}), /new project task/)
   assert.equal((await repository(cwd)).trees.length, 3)
+  assert.equal(titleRequests.length, before + 2)
+})
+
+test('a failed summary uses a unique fallback without putting the prompt in Git', async () => {
+  const { cwd } = gitProject()
+  const before = titleRequests.length
+  const events = []
+  await prompt({ ...input(cwd, 'title unavailable'), newWorktree: true }, e => events.push(e))
+  const tree = events.find(e => e.type === 'worktree')
+  assert.match((await repository(tree.cwd)).branch, /^task-[a-f0-9]{12}$/)
+  assert.equal(events.find(e => e.type === 'title').text, 'title unavailable')
+  assert.equal(history(tree.id).lines.at(-1).text, 'Hello there!')
+  assert.equal(titleRequests.length, before + 1)
+})
+
+test('stopping during naming leaves no worktree or session and allows retry', { timeout: 12000 }, async t => {
+  const { cwd } = gitProject()
+  const message = { ...input(cwd, 'stop before checkout'), newWorktree: true }
+  const before = requests.length
+  t.after(() => releaseWorktreeTitle.resolve())
+  const waiting = prompt(message, () => {})
+  await namingWorktree.promise
+  await stop(message.id)
+  assert.equal((await waiting).stopped, true)
+  assert.equal(requests.length, before)
+  assert.equal((await repository(cwd)).trees.length, 1)
+  assert.throws(() => history(message.id), /Session not found/)
+  await prompt({ ...message, text: 'retry' }, () => {})
+  assert.equal((await repository(cwd)).trees.length, 2)
 })
 
 test('Ask reads uncommitted files without a worktree or editing tools, including after reload', async () => {
@@ -256,8 +299,10 @@ test('failed worktree setup never runs the agent in the source checkout', async 
   mkdirSync(folder)
   const message = input(folder, 'write: in place')
   const count = requests.length
+  const titles = titleRequests.length
   await assert.rejects(prompt({ ...message, newWorktree: true }, () => {}), /not in HEAD/)
   assert.equal(requests.length, count)
+  assert.equal(titleRequests.length, titles)
   assert.deepEqual(runningFolders(), [])
   assert.throws(() => history(message.id), /Session not found/)
   // The user can explicitly retry in the current folder without creating a worktree.

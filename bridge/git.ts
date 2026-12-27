@@ -113,7 +113,8 @@ export async function repository(cwd: string): Promise<Repository | null> {
   }
 }
 
-export async function createTaskWorktree(cwd: string) {
+// Validate the folder and pin HEAD before waiting for the model to suggest a title.
+export async function prepareTaskWorktree(cwd: string) {
   const [raw, prefix, head] = await Promise.all([
     git(cwd, 'worktree', 'list', '--porcelain', '-z'),
     git(cwd, 'rev-parse', '--show-prefix'),
@@ -127,11 +128,16 @@ export async function createTaskWorktree(cwd: string) {
     const type = await git(cwd, 'cat-file', '-t', `${head}:${subdir}`).catch(() => '')
     if (type.trim() !== 'tree') throw new Error('This folder is not in HEAD. Commit it first or choose Current folder.')
   }
-  // The bridge runs in Pine's app data directory, outside the source checkout.
-  const name = 'task-' + randomUUID().slice(-12)
-  const worktree = join(process.cwd(), 'worktrees', basename(root), name)
-  await git(cwd, 'worktree', 'add', '-q', '-b', `pine/${name}`, worktree, head)
-  return { cwd: join(worktree, subdir), project: { root, worktree } }
+  return async function add(title: string) {
+    // Only keep words, never path or ref syntax. Identical titles can run in parallel.
+    const words = title.normalize('NFKC').toLowerCase().slice(0, 48).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
+    const id = randomUUID().slice(-12)
+    const name = words ? `${words.join('-')}-${id.slice(-8)}` : `task-${id}`
+    // The bridge runs in Pine's app data directory, outside the source checkout.
+    const worktree = join(process.cwd(), 'worktrees', basename(root), name)
+    await git(cwd, 'worktree', 'add', '-q', '-b', name, worktree, head)
+    return { cwd: join(worktree, subdir), project: { root, worktree } }
+  }
 }
 
 export async function patch({ cwd, path }: { cwd: string; path: string }) {
