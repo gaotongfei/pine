@@ -33,6 +33,7 @@ Development uses the SDK pinned in `package-lock.json`. To keep the app small, t
 - Linked tasks appear under the main checkout with a worktree badge. Follow-ups and diffs use the task’s actual folder. Pine keeps generated worktrees in `~/Library/Application Support/app.pine.desktop/worktrees/`. Commit and merge changes yourself; use the branch menu from another checkout to remove a clean worktree and keep its branch.
 - Choose a model and thinking level, then open the model picker and click **Set as default**. New Pine chats and tasks use that pair. **Clear default** restores Pi’s defaults for future conversations without changing Pi’s CLI settings.
 - **⌘K** searches sessions and projects. A **Pine** badge means the session was created in Pine. Pine checks the open, idle session for replies saved by the CLI. Avoid sending prompts to the same session simultaneously in Pine and the CLI.
+- Hover over an idle task or chat in the sidebar and click **Archive session** to hide it from the sidebar and search. Select it in **Archived sessions** to restore and open it. Archiving is local to Pine and leaves Pi history and Git worktrees untouched.
 - **⌘⇧D** shows all uncommitted changes in the Git worktree. The branch menu switches or creates local branches and opens, adds or removes linked worktrees.
 - **⌘,** opens settings, including desktop notifications for background completions and refresh for models and session history.
 

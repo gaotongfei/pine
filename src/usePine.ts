@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Attachment, Catalog, Folder, Line, Project, SendMode, Thread, Update } from '../shared/protocol'
 import { connect, notify, request } from './bridge'
+import { readArchive, sessionLists, updateArchive } from './sessionArchive'
 
 export type Workspace = 'worktree' | 'ask' | 'local'
 
@@ -25,6 +26,7 @@ export interface Task extends Thread {
 export const nameOf = (path: string) => path.split('/').filter(Boolean).pop() || path
 export const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
 export const isDraft = (task: Task) => task.updated === 0
+export const canArchive = (task: Task) => !isDraft(task) && !task.running
 
 function fresh(cwd: Folder, workspace?: Workspace): Task {
   const prefix = cwd === null ? 'pine-chat-' : workspace === 'ask' ? 'pine-ask-' : 'pine-task-'
@@ -59,6 +61,7 @@ function applyUpdate(task: Task, event: Update): Partial<Task> {
 export function usePine(pinned: string[]) {
   const [first] = useState(() => fresh(null))
   const [tasks, setTasks] = useState<Record<string, Task>>({ [first.id]: first })
+  const [archivedIds, setArchivedIds] = useState(readArchive)
   const [active, setActive] = useState(first.id)
   const selected = useRef(active)
   const [catalog, setCatalog] = useState<Catalog>()
@@ -196,6 +199,18 @@ export function usePine(pinned: string[]) {
     select(t.id)
   }
 
+  function setArchived(t: Task, archived: boolean) {
+    if (archived && !canArchive(t)) return
+    try {
+      setArchivedIds(updateArchive(archivedIds, t.id, archived))
+    } catch (e) {
+      setError('Could not update archived sessions: ' + reason(e))
+      return
+    }
+    if (!archived) openTask(t)
+    else if (t.id === active) newTask(null)
+  }
+
   const models = catalog?.models ?? []
   const model = models.find(m => m.key === task.model) ?? models.find(m => m.key === catalog?.defaultModel)
   const level = [task.level, catalog?.defaultLevel, 'medium'].find(l => l && model?.levels.includes(l)) ?? model?.levels[0] ?? 'off'
@@ -250,9 +265,9 @@ export function usePine(pinned: string[]) {
   }
 
   return {
-    task, tasks, model, models, catalog, level, loading, fatal, error,
+    task, ...sessionLists(tasks, archivedIds), model, models, catalog, level, loading, fatal, error,
     update: (changes: Partial<Task>) => patch(active, changes),
-    refresh, newTask, openTask, send, stop, setError, projectOf, worktreeOf,
+    refresh, newTask, openTask, setArchived, send, stop, setError, projectOf, worktreeOf,
   }
 }
 

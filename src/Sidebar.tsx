@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Bell, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
+  Archive, ArchiveRestore, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
   LoaderCircle, MessageCircle, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen,
 } from 'lucide-react'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
-import { isDraft, nameOf, reason, type Pine, type Task } from './usePine'
+import { canArchive, isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
 function ago(date: number) {
   const mins = Math.floor((Date.now() - date) / 60_000)
@@ -31,13 +31,15 @@ function TaskIcon({ t }: { t: Task }) {
   return <MessageCircle/>
 }
 
+export type DialogName = 'settings' | 'search' | 'running' | 'archive'
+
 type SidebarProps = {
-  pine: Pine; folders: string[]; ordered: Task[]; pick: () => void; collapse: () => void
-  settings: () => void; search: () => void
+  pine: Pine; folders: string[]; pick: () => void; collapse: () => void
+  showDialog: (name: DialogName) => void
 }
 
-export function Sidebar({ pine, folders, ordered, pick, collapse, settings, search }: SidebarProps) {
-  const { task, newTask, openTask, projectOf, worktreeOf } = pine
+export function Sidebar({ pine, folders, pick, collapse, showDialog }: SidebarProps) {
+  const { task, sessions, archived, newTask, openTask, projectOf, worktreeOf } = pine
   const folderOf = (t: Task) => t.cwd && projectOf(t.cwd)
   const activeFolder = folderOf(task)
   const [expanded, set] = useState<Record<string, boolean>>({})
@@ -51,15 +53,19 @@ export function Sidebar({ pine, folders, ordered, pick, collapse, settings, sear
     const active = task.id === t.id
     const draft = isDraft(t)
     const tooltip = t.pine && !draft ? `${t.title}\nCreated in Pine` : t.title
-    return <button key={t.id} ref={active ? activeRow : undefined} title={tooltip}
-      className={'nav task ' + (active ? 'active' : '')} onClick={() => openTask(t)}>
-      <TaskIcon t={t}/><span className="truncate">{draft && t.draft ? t.draft : t.title}</span>
-      <WorktreeTag path={worktreeOf(t)}/>
-      {!draft && <time>{ago(t.updated)}</time>}
-    </button>
+    return <div className="task-row" key={t.id}>
+      <button ref={active ? activeRow : undefined} title={tooltip}
+        className={'nav task ' + (active ? 'active' : '')} onClick={() => openTask(t)}>
+        <TaskIcon t={t}/><span className="truncate">{draft && t.draft ? t.draft : t.title}</span>
+        <WorktreeTag path={worktreeOf(t)}/>
+        {!draft && <time>{ago(t.updated)}</time>}
+      </button>
+      {canArchive(t) && <button className="icon archive" title="Archive session" aria-label={'Archive session: ' + t.title}
+        onClick={() => pine.setArchived(t, true)}><Archive/></button>}
+    </div>
   }
-  const chats = ordered.filter(t => t.cwd === null && (!isDraft(t) || t.draft || t.files?.length))
-  const visible = all ? folders : folders.filter((f, i) => i < 7 || activeFolder === f || ordered.some(t => folderOf(t) === f && t.running))
+  const chats = sessions.filter(t => t.cwd === null && (!isDraft(t) || t.draft || t.files?.length))
+  const visible = all ? folders : folders.filter((f, i) => i < 7 || activeFolder === f || sessions.some(t => folderOf(t) === f && t.running))
   return <aside className="sidebar">
     <div className="sidebar-top" data-tauri-drag-region>
       <button className="icon" title="Hide sidebar (⌘B)" onClick={collapse}><PanelLeft/></button>
@@ -68,7 +74,10 @@ export function Sidebar({ pine, folders, ordered, pick, collapse, settings, sear
       <button className={'nav ' + (task.cwd === null && isDraft(task) ? 'active' : '')} onClick={() => newTask(null)}>
         <SquarePen/>New chat<Shortcut>⌘ N</Shortcut>
       </button>
-      <button className="nav" onClick={search}><Search/>Search<Shortcut>⌘ K</Shortcut></button>
+      <button className="nav" onClick={() => showDialog('search')}><Search/>Search<Shortcut>⌘ K</Shortcut></button>
+      <button className="nav" onClick={() => showDialog('archive')}>
+        <Archive/>Archived sessions{!!archived.length && <small className="push">{archived.length}</small>}
+      </button>
     </div>
     <div className="side-scroll">
       <div className="section-label">Projects
@@ -77,7 +86,7 @@ export function Sidebar({ pine, folders, ordered, pick, collapse, settings, sear
       {!folders.length && !pine.loading && <button className="nav muted" onClick={pick}><Plus/>Open project</button>}
       {pine.loading && !folders.length && <div className="hint"><LoaderCircle className="spin"/>Loading Pi history</div>}
       {visible.map((folder, i) => {
-        const children = ordered.filter(t => folderOf(t) === folder)
+        const children = sessions.filter(t => folderOf(t) === folder)
         const running = children.some(t => t.running)
         const open = expanded[folder] ?? (i === 0 && !task.cwd)
         return <div key={folder} className="folder-group">
@@ -107,45 +116,51 @@ export function Sidebar({ pine, folders, ordered, pick, collapse, settings, sear
     </div>
     <div className="sidebar-footer">
       <PineMark size={19}/><strong>Pine</strong>
-      <button className="icon" title="Settings (⌘,)" onClick={settings}><Settings2/></button>
+      <button className="icon" title="Settings (⌘,)" onClick={() => showDialog('settings')}><Settings2/></button>
     </div>
   </aside>
 }
 
-export function SearchDialog({ ordered, folders, pine, close, initial = '' }: {
-  ordered: Task[]; folders: string[]; pine: Pine; close: () => void; initial?: string
+export function SearchDialog({ mode, folders, pine, close }: {
+  mode: Exclude<DialogName, 'settings'>; folders: string[]; pine: Pine; close: () => void
 }) {
-  const [query, set] = useState(initial)
+  const archive = mode === 'archive'
+  const [query, set] = useState(mode === 'running' ? 'is:running' : '')
   const [index, select] = useState(0)
   const activeRow = useRef<HTMLButtonElement>(null)
   const q = query.trim().toLowerCase()
-  const sessions = ordered.filter(t => {
+  const sessions = (archive ? pine.archived : pine.sessions).filter(t => {
     if (q === 'is:running') return !!t.running
     return (!isDraft(t) || t.draft) && [t.title, t.draft, t.cwd, t.cwd && pine.projectOf(t.cwd), t.pine ? 'pine' : 'pi'].join(' ').toLowerCase().includes(q)
   })
-  const projects = folders.filter(f => f.toLowerCase().includes(q))
+  const projects = archive ? [] : folders.filter(f => f.toLowerCase().includes(q))
   const entries = [...sessions, ...projects]
   function choose(entry: Task | string) {
     if (typeof entry === 'string') pine.newTask(entry)
+    else if (archive) pine.setArchived(entry, false)
     else pine.openTask(entry)
     close()
   }
   useEffect(() => { activeRow.current?.scrollIntoView({ block: 'nearest' }) }, [index])
-  return <Dialog label="Search" close={close}>
+  return <Dialog label={archive ? 'Archived sessions' : 'Search'} close={close}>
     <div className="search-input">
-      <Search/><input autoFocus placeholder="Search tasks, chats, or project paths…" value={query}
+      {archive ? <Archive/> : <Search/>}
+      <input autoFocus placeholder={archive ? 'Search archived sessions…' : 'Search tasks, chats, or project paths…'} value={query}
         onChange={e => { set(e.target.value); select(0) }}
         onKeyDown={e => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
             select(Math.max(0, Math.min(entries.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1))))
           }
-          if (e.key === 'Enter' && entries[index]) choose(entries[index])
+          if (e.key === 'Enter' && entries[index] && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            choose(entries[index])
+          }
         }}/>
       <Shortcut>esc</Shortcut>
     </div>
     <div className="search-results">
-      <div className="overline">{q ? entries.length + ' results' : 'Recent sessions'}</div>
+      <div className="overline">{q ? entries.length + ' results' : archive ? 'Archived sessions' : 'Recent sessions'}</div>
       {entries.map((item, i) => {
         const folder = typeof item === 'string'
         return <button key={folder ? item : item.id} className={'nav ' + (index === i ? 'active' : '')}
@@ -154,11 +169,13 @@ export function SearchDialog({ ordered, folders, pine, close, initial = '' }: {
           <span className="truncate">{folder ? 'New task in ' + nameOf(item) : item.title}</span>
           {!folder && <><WorktreeTag path={pine.worktreeOf(item)}/><Origin task={item}/></>}
           <small className="truncate">{folder ? item : item.cwd ? nameOf(pine.projectOf(item.cwd)) : 'Chat'}</small>
+          {archive && <span className="row restore"><ArchiveRestore/>Restore</span>}
         </button>
       })}
-      {!entries.length && <p className="hint">No matching sessions or projects.</p>}
+      {!entries.length && <p className="hint">{!archive ? 'No matching sessions or projects.' : q ? 'No matching archived sessions.' :
+        'Hover over a session in the sidebar and choose Archive to move it here.'}</p>}
     </div>
-    <div className="dialog-foot"><Shortcut>↑ ↓</Shortcut> Navigate <Shortcut>↵</Shortcut> Open</div>
+    <div className="dialog-foot"><Shortcut>↑ ↓</Shortcut> Navigate <Shortcut>↵</Shortcut> {archive ? 'Restore and open' : 'Open'}</div>
   </Dialog>
 }
 
