@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readArchive, sessionLists, updateArchive } from '../src/sessionArchive.ts'
+import {
+  readArchive, readWorktreeChoice, sessionLists, updateArchive, worktreeForArchive, writeWorktreeChoice,
+} from '../src/sessionArchive.ts'
 
 const data = new Map()
 Object.defineProperty(globalThis, 'localStorage', { value: {
@@ -8,6 +10,40 @@ Object.defineProperty(globalThis, 'localStorage', { value: {
   setItem: (key, value) => data.set(key, value),
   removeItem: key => data.delete(key),
 } })
+
+test('remembering either archive choice persists, and reset or invalid storage always asks', t => {
+  assert.equal(readWorktreeChoice(), 'ask')
+  writeWorktreeChoice('delete')
+  assert.equal(readWorktreeChoice(), 'delete')
+  writeWorktreeChoice('keep')
+  assert.equal(readWorktreeChoice(), 'keep')
+  writeWorktreeChoice('ask')
+  assert.equal(readWorktreeChoice(), 'ask')
+  data.set('pine.worktreeOnArchive', 'true')
+  assert.equal(readWorktreeChoice(), 'ask')
+  t.mock.method(localStorage, 'getItem', () => { throw new Error('Storage unavailable') })
+  assert.equal(readWorktreeChoice(), 'ask')
+})
+
+test('archiving a subfolder targets the linked checkout, never the main folder or another open session', () => {
+  const root = '/project', worktree = '/trees/demo', branch = 'feature'
+  const task = { id: 'a', cwd: worktree + '/src' }
+  const main = { id: 'b', cwd: root }
+  const chat = { id: 'c', cwd: null }
+  const sessions = [task, main, chat]
+  const project = { root, worktree, branch }
+  const projects = { [task.cwd]: project, [main.cwd]: { root }, '/alias': project }
+  assert.deepEqual(worktreeForArchive(task, sessions, projects), { root, path: worktree, branch })
+  assert.equal(worktreeForArchive(main, sessions, projects), undefined)
+  assert.equal(worktreeForArchive(chat, sessions, projects), undefined)
+  for (const cwd of [worktree, worktree + '/tests', '/alias']) {
+    const sibling = { id: 'd', cwd, updated: 0 }
+    assert.equal(worktreeForArchive(task, [...sessions, sibling], projects), undefined)
+  }
+  for (const branch of [undefined, 'Detached HEAD']) {
+    assert.equal(worktreeForArchive(task, sessions, { [task.cwd]: { ...project, branch } }), undefined)
+  }
+})
 
 test('archive follows session IDs across refresh and restart, without changing history or sibling tasks', () => {
   const task = { id: 'task', cwd: '/project', title: 'First task', updated: 1 }

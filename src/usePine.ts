@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Attachment, Catalog, Folder, Line, Project, Repository, SendMode, Thread, Update } from '../shared/protocol'
 import { connect, notify, request } from './bridge'
-import { readArchive, sessionLists, updateArchive } from './sessionArchive'
+import { readArchive, sessionLists, updateArchive, worktreeForArchive } from './sessionArchive'
 
 export type Workspace = 'worktree' | 'chat' | 'local'
 
@@ -26,7 +26,7 @@ export interface Task extends Thread {
 export const nameOf = (path: string) => path.split('/').filter(Boolean).pop() || path
 export const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
 export const isDraft = (task: Task) => task.updated === 0
-export const canArchive = (task: Task) => !isDraft(task) && !task.running
+export const canArchive = (task: Task) => !isDraft(task) && !task.running && !task.draft && !task.files?.length
 
 function fresh(cwd: Folder, workspace?: Workspace): Task {
   const prefix = cwd === null ? 'pine-chat-' : workspace === 'chat' ? 'pine-ask-' : 'pine-task-'
@@ -71,6 +71,7 @@ export function usePine(pinned: string[]) {
   const [fatal, setFatal] = useState('')
   const [error, setError] = useState('')
   const task = tasks[active]
+  const { sessions, archived } = sessionLists(tasks, archivedIds)
 
   function patch(id: string, changes: Partial<Task> | ((old: Task) => Partial<Task>)) {
     setTasks(all => {
@@ -98,6 +99,11 @@ export function usePine(pinned: string[]) {
       }
       return next
     })
+  }
+
+  function worktreeRemoved(path: string) {
+    setProjects(old => Object.fromEntries(Object.entries(old).map(([cwd, project]) =>
+      [cwd, project.worktree === path ? { ...project, branch: undefined } : project])))
   }
 
   async function resolveProjects(paths: string[]) {
@@ -216,16 +222,18 @@ export function usePine(pinned: string[]) {
     select(t.id)
   }
 
-  function setArchived(t: Task, archived: boolean) {
-    if (archived && !canArchive(t)) return
+  function setArchived(t: Task, archive: boolean) {
+    const current = tasks[t.id]
+    if (!current || (archive && !canArchive(current))) return false
     try {
-      setArchivedIds(updateArchive(archivedIds, t.id, archived))
+      setArchivedIds(updateArchive(archivedIds, t.id, archive))
     } catch (e) {
       setError('Could not update archived sessions: ' + reason(e))
-      return
+      return false
     }
-    if (!archived) openTask(t)
+    if (!archive) openTask(current)
     else if (t.id === active) newTask(null)
+    return true
   }
 
   const models = catalog?.models ?? []
@@ -282,8 +290,9 @@ export function usePine(pinned: string[]) {
   }
 
   return {
-    task, ...sessionLists(tasks, archivedIds), model, models, catalog, level, loading, fatal, error,
+    task, sessions, archived, model, models, catalog, level, loading, fatal, error,
     update: (changes: Partial<Task>) => patch(active, changes),
+    archiveTree: (t: Task) => worktreeForArchive(t, sessions, projects), worktreeRemoved,
     refresh, newTask, openTask, setArchived, send, stop, setError, projectOf, worktreeOf, syncBranches,
   }
 }

@@ -37,8 +37,17 @@ test('local branches, worktrees and diffs including untracked files with spaces'
   assert.deepEqual((await projects([tree]))[tree], { root: cwd, worktree: tree, branch: 'feature/renamed' })
   await assert.rejects(change('removeTree', tree, [tree]), /running/)
   await assert.rejects(change('removeTree', cwd), /linked worktree/)
-  await change('removeTree', tree)
-  assert.equal((await repository(cwd)).trees.length, 1)
+  const remove = { cwd, action: 'removeTree', value: tree, expectedBranch: 'feature/renamed' }
+  await assert.rejects(manage({ ...remove, expectedBranch: 'feature/demo' }, () => []), /branch has changed/)
+  await assert.rejects(manage(remove, () => [join(tree, 'src')]), /running/)
+  const untracked = join(tree, 'notes.txt')
+  writeFileSync(untracked, 'not committed')
+  await assert.rejects(manage(remove, () => []), /uncommitted/)
+  rmSync(untracked)
+  await manage(remove, () => [])
+  const after = await repository(cwd)
+  assert.equal(after.trees.length, 1)
+  assert.ok(after.branches.includes('feature/renamed'))
 })
 
 test('GitHub links use the selected worktree and distinguish no PR from a failed lookup', async t => {
