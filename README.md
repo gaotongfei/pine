@@ -13,6 +13,8 @@ npm ci
 npm run dev
 ```
 
+Optional: install the [GitHub CLI](https://cli.github.com/) and run `gh auth login` to see the current branch’s pull request beside its name. Click the PR number to open it, or **Create PR** to compare branches on GitHub. Pine doesn’t push changes or submit pull requests.
+
 For a local, ad-hoc signed build:
 
 ```sh

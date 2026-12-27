@@ -86,6 +86,10 @@ export interface Repository {
   changes: Change[]
 }
 
+export type PullRequestAction =
+  | { status: 'Open' | 'Draft' | 'Merged' | 'Closed'; number: number; title: string; url: string }
+  | { status: 'Create'; base: string; pushed: boolean; url: string }
+
 export interface GitAction {
   cwd: string
   action: 'switch' | 'create' | 'addTree' | 'removeTree'
@@ -102,6 +106,8 @@ export interface API {
   prompt: [Prompt, { stopped: boolean; title?: string; version?: string } | null]
   stop: [string, void]
   git: [string, Repository | null]
+  pullRequest: [Pick<Repository, 'root' | 'branch'>, PullRequestAction | null]
+  openPullRequest: [string, void]
   patch: [{ cwd: string; path: string }, string]
   manage: [GitAction, string]
 }

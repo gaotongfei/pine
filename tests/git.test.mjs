@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { manage, patch, prepareTaskWorktree, projects, repository } from '../bridge-dist/bridge/git.js'
+import { manage, openPullRequest, patch, prepareTaskWorktree, projects, pullRequest, repository } from '../bridge-dist/bridge/git.js'
 
 test('local branches, worktrees and diffs including untracked files with spaces', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-')))
@@ -39,6 +39,59 @@ test('local branches, worktrees and diffs including untracked files with spaces'
   await assert.rejects(change('removeTree', cwd), /linked worktree/)
   await change('removeTree', tree)
   assert.equal((await repository(cwd)).trees.length, 1)
+})
+
+test('GitHub links use the selected worktree and distinguish no PR from a failed lookup', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-github-')))
+  const path = process.env.PATH
+  t.after(() => {
+    process.env.PATH = path
+    rmSync(root, { recursive: true, force: true })
+  })
+  // Never use the user's gh, credentials or network.
+  process.env.PATH = root
+  const branch = 'feat/fix#17&more'
+  assert.equal(await pullRequest({ root, branch }), null)
+  writeFileSync(join(root, 'gh'), `#!/bin/sh
+    [ "$1 $2" = 'api graphql' ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 1
+    printf '%s\\n' "$@" > args
+    IFS= read -r reply < response || exit 1
+    printf '%s' "$reply"
+  `, { mode: 0o755 })
+  const url = 'https://github.com/example/pine'
+  const base = 'release/v1'
+  function lookup(nodes, head = branch) {
+    const ref = nodes && { associatedPullRequests: { nodes } }
+    const repository = { url, defaultBranchRef: { name: base }, ref }
+    writeFileSync(join(root, 'response'), JSON.stringify({ data: { repository } }) + '\n')
+    return pullRequest({ root, branch: head })
+  }
+  const pr = { number: 17, title: 'Feature', url: `${url}/pull/17` }
+  const merged = { ...pr, state: 'MERGED', number: 20, url: `${url}/pull/20` }
+  assert.deepEqual(await lookup([merged, { ...pr, state: 'OPEN', isDraft: true }]), { ...pr, status: 'Draft' })
+  assert.ok(readFileSync(join(root, 'args'), 'utf8').split('\n').includes(`ref=refs/heads/${branch}`))
+  assert.deepEqual(await lookup([{ ...pr, state: 'OPEN' }]), { ...pr, status: 'Open' })
+  assert.equal((await lookup([merged])).status, 'Merged')
+  assert.equal((await lookup([{ ...pr, state: 'CLOSED' }])).status, 'Closed')
+  assert.deepEqual(await lookup([]), {
+    status: 'Create', base, pushed: true, url: `${url}/compare/release%2Fv1...feat%2Ffix%2317%26more?expand=1`,
+  })
+  assert.deepEqual(await lookup(null), { status: 'Create', base, pushed: false, url: `${url}/compare` })
+  assert.equal((await lookup([], base)).url, `${url}/compare`)
+  assert.equal(await lookup([{ ...pr, state: 'OPEN', url: 'https://example.org/pull/17' }]), null)
+  writeFileSync(join(root, 'response'), JSON.stringify({
+    data: { repository: { url, defaultBranchRef: { name: base }, ref: null } }, errors: [{ message: 'Unavailable' }],
+  }) + '\n')
+  assert.equal(await pullRequest({ root, branch }), null)
+  writeFileSync(join(root, 'response'), 'not JSON\n')
+  assert.equal(await pullRequest({ root, branch }), null)
+})
+
+test('the PR opener rejects anything outside GitHub pull requests and comparisons', async () => {
+  for (const url of [
+    'file:///tmp/test', 'https://github.com@example.org/pine/app/pull/1', 'https://github.com/pine/app/settings',
+    'https://github.com/pine/../pull/1', 'https://github.com/pine/app/compare/main...dev?redirect=elsewhere',
+  ]) await assert.rejects(openPullRequest(url), /Invalid GitHub/)
 })
 
 test('project grouping uses Git checkout identity without merging unrelated folders', async t => {
