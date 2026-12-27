@@ -59,8 +59,8 @@ export async function projects(paths: string[]): Promise<Record<string, Project>
     }
     const root = trees[0].path
     let match = ''
-    for (const { path } of trees) {
-      found.set(path, path === root ? { root } : { root, worktree: path })
+    for (const { path, branch } of trees) {
+      found.set(path, path === root ? { root } : { root, worktree: path, branch })
       if ((dir === path || dir.startsWith(path + sep)) && path.length > match.length) match = path
       const parent = dirname(path)
       if (path !== root && basename(parent) === basename(root) && basename(dirname(parent)) === 'worktrees') {
@@ -136,7 +136,7 @@ export async function prepareTaskWorktree(cwd: string) {
     // The bridge runs in Pine's app data directory, outside the source checkout.
     const worktree = join(process.cwd(), 'worktrees', basename(root), name)
     await git(cwd, 'worktree', 'add', '-q', '-b', name, worktree, head)
-    return { cwd: join(worktree, subdir), project: { root, worktree } }
+    return { cwd: join(worktree, subdir), project: { root, worktree, branch: name } }
   }
 }
 

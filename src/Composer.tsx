@@ -295,7 +295,7 @@ export function Composer({ pine, repo, folders, pick }: {
         <button className="pick" onClick={() => toggle('folder')}>
           {task.cwd ? <Folder/> : <MessageCircle/>}<span className="truncate" title={task.cwd ?? undefined}>
             {task.cwd ? nameOf(pine.projectOf(task.cwd)) : 'Chat only'}
-            {tree && ' / ' + nameOf(tree)}
+            {tree && ' / ' + tree.label}
           </span><ChevronDown/>
         </button>
         {menu === 'folder' && <div className="popover folders">
