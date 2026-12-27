@@ -63,8 +63,8 @@ function PendingMessages({ messages, steering }: { messages: string[]; steering?
   </div>
 }
 
-export function Composer({ pine, repo, folders, pick }: {
-  pine: Pine; repo?: Repository | null; folders: string[]; pick: () => void
+export function Composer({ pine, repo, folders, pick, connectAccount }: {
+  pine: Pine; repo?: Repository | null; folders: string[]; pick: () => void; connectAccount: () => void
 }) {
   const { task, models, model, level, update, send, stop, setError } = pine
   const files = task.files ?? []
@@ -85,7 +85,7 @@ export function Composer({ pine, repo, folders, pick }: {
   const [reading, read] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
-  const enabled = ready && !!model && !!task.lines && !reading && !stopping && !task.creatingWorktree && (!!task.draft?.trim() || !!files.length)
+  const enabled = ready && !pine.runtime.changing && !pine.runtime.login && !pine.fatal && !!model && !!task.lines && !reading && !stopping && !task.creatingWorktree && (!!task.draft?.trim() || !!files.length)
   const visibleModels = models.filter(m => (m.name + ' ' + m.key).toLowerCase().includes(filter.toLowerCase()))
 
   function closeMenu() {
@@ -234,7 +234,7 @@ export function Composer({ pine, repo, folders, pick }: {
         <div className="picker model-picker">
           <button className="pick" title={model?.key || 'Choose model'} disabled={!!task.running}
             onClick={() => toggle('model')}>
-            <Box/><span className="truncate">{model?.name || (pine.catalog ? 'No models' : 'Loading Pi…')}</span><ChevronDown/>
+            <Box/><span className="truncate">{model?.name || (pine.catalog ? 'No models' : pine.runtime.changing ? 'Loading Pi…' : 'Pi unavailable')}</span><ChevronDown/>
           </button>
           {menu === 'model' && <div className="popover model-menu">
             <div className="search-input"><Search/><input autoFocus placeholder="Find a model…" value={filter}
@@ -247,7 +247,10 @@ export function Composer({ pine, repo, folders, pick }: {
                   {savedDefault?.model === m.key && <span className="mint"> · Default{m.levels.includes(savedDefault.level) && ` (${savedDefault.level})`}</span>}
                 </small></span>{m.key === model?.key && <Check/>}
               </button>)}
-              {!visibleModels.length && <p className="hint">{models.length ? 'No matches' : 'Connect a provider with /login in Pi, then refresh in Settings.'}</p>}
+              {!visibleModels.length && (models.length ? <p className="hint">No matches</p> :
+                <button className="option mint" onClick={() => { closeMenu(); connectAccount() }}>
+                  {pine.catalog ? 'Connect an AI account' : 'Set up Pi in Settings'}
+                </button>)}
             </div>
             {model && <div className="row model-default">
               <span className="truncate" title={model.key}>{model.name}<small>Effort: <span className="capitalize">{level}</span></small></span>

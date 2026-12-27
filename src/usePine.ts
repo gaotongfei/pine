@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Attachment, Catalog, Folder, Line, Project, Repository, SendMode, Thread, Update } from '../shared/protocol'
-import { connect, notify, request } from './bridge'
+import type { Attachment, Folder, Line, Project, Repository, SendMode, Thread, Update } from '../shared/protocol'
+import { notify, request } from './bridge'
 import { readArchive, sessionLists, updateArchive, worktreeForArchive } from './sessionArchive'
+import { useRuntime } from './useRuntime'
 
 export type Workspace = 'worktree' | 'chat' | 'local'
 
@@ -64,11 +65,9 @@ export function usePine(pinned: string[]) {
   const [archivedIds, setArchivedIds] = useState(readArchive)
   const [active, setActive] = useState(first.id)
   const selected = useRef(active)
-  const [catalog, setCatalog] = useState<Catalog>()
   const [projects, setProjects] = useState<Record<string, Project>>({})
   const [revision, checkHistory] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [fatal, setFatal] = useState('')
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const task = tasks[active]
   const { sessions, archived } = sessionLists(tasks, archivedIds)
@@ -115,26 +114,22 @@ export function usePine(pinned: string[]) {
     setLoading(true)
     const started = Date.now()
     try {
-      await Promise.all([
-        request('catalog', null).then(setCatalog),
-        request('list', null).then(async threads => {
-          await resolveProjects([...pinned, ...threads.flatMap(t => t.cwd ? [t.cwd] : [])])
-          checkHistory(v => v + 1)
-          setTasks(previous => {
-            const next: Record<string, Task> = {}
-            for (const t of threads) {
-              const prior = previous[t.id]
-              next[t.id] = prior?.running || (prior && prior.updated >= started)
-                ? prior
-                : { ...prior, ...t, lines: prior?.draft || t.id === selected.current ? prior?.lines : undefined }
-            }
-            for (const t of Object.values(previous)) {
-              if (!next[t.id] && (isDraft(t) || t.running || t.updated >= started || t.id === selected.current || t.error)) next[t.id] = t
-            }
-            return next
-          })
-        }),
-      ])
+      const threads = await request('list', null)
+      await resolveProjects([...pinned, ...threads.flatMap(t => t.cwd ? [t.cwd] : [])])
+      checkHistory(v => v + 1)
+      setTasks(previous => {
+        const next: Record<string, Task> = {}
+        for (const t of threads) {
+          const prior = previous[t.id]
+          next[t.id] = prior?.running || (prior && prior.updated >= started)
+            ? prior
+            : { ...prior, ...t, lines: prior?.draft || t.id === selected.current ? prior?.lines : undefined }
+        }
+        for (const t of Object.values(previous)) {
+          if (!next[t.id] && (isDraft(t) || t.draft || t.files?.length || t.running || t.updated >= started || t.id === selected.current || t.error)) next[t.id] = t
+        }
+        return next
+      })
     } catch (e) {
       setError(reason(e))
     } finally {
@@ -142,16 +137,15 @@ export function usePine(pinned: string[]) {
     }
   }
 
-  useEffect(() => {
-    connect(event => {
-      if (event.type === 'worktree') setProjects(old => ({ ...old, [event.cwd]: event.project }))
-      patch(event.id, old => applyUpdate(old, event))
-    }, setFatal).then(refresh).catch(e => setFatal(reason(e)))
-  }, [])
+  const runtime = useRuntime(event => {
+    if (event.type === 'worktree') setProjects(old => ({ ...old, [event.cwd]: event.project }))
+    patch(event.id, old => applyUpdate(old, event))
+  }, refresh)
+  const { catalog, fatal } = runtime
 
   // A Pi CLI process may append an answer after we displayed its tool calls.
   // Check only the visible, idle session. An unchanged check returns no transcript.
-  const watchId = (task.loading || task.version) && !task.running && !task.error ? active : null
+  const watchId = (task.loading || task.version) && !task.running && !task.error && !runtime.changing && !fatal ? active : null
   useEffect(() => {
     if (!watchId) return
     const id = watchId
@@ -210,7 +204,9 @@ export function usePine(pinned: string[]) {
   function newTask(cwd: Folder, moveDraft = false, workspace?: Workspace) {
     if (cwd && moveDraft && isDraft(task) && task.workspace === 'chat') workspace ??= 'chat'
     const t = fresh(cwd, workspace)
-    if (cwd && !projects[cwd]) void resolveProjects([cwd]).catch(e => setError(reason(e)))
+    if (cwd && !projects[cwd] && runtime.status?.version && !fatal) {
+      void resolveProjects([cwd]).catch(e => setError(reason(e)))
+    }
     if (moveDraft && isDraft(task)) {
       Object.assign(t, { draft: task.draft, files: task.files, model: task.model, level: task.level })
     }
@@ -241,7 +237,7 @@ export function usePine(pinned: string[]) {
   const level = [task.level, catalog?.defaultLevel, 'medium'].find(l => l && model?.levels.includes(l)) ?? model?.levels[0] ?? 'off'
 
   async function send(workspace?: Workspace) {
-    if (task.creatingWorktree || (isDraft(task) && task.cwd && !workspace)) return
+    if (runtime.changing || runtime.login || fatal || task.creatingWorktree || (isDraft(task) && task.cwd && !workspace)) return
     const text = task.draft?.trim() ?? ''
     const attachments = task.files ?? []
     if (!model || !task.lines || task.running === 'Stopping' || (!text && !attachments.length)) return
@@ -290,7 +286,7 @@ export function usePine(pinned: string[]) {
   }
 
   return {
-    task, sessions, archived, model, models, catalog, level, loading, fatal, error,
+    task, sessions, archived, model, models, catalog, level, loading, fatal, error, runtime,
     update: (changes: Partial<Task>) => patch(active, changes),
     archiveTree: (t: Task) => worktreeForArchive(t, sessions, projects), worktreeRemoved,
     refresh, newTask, openTask, setArchived, send, stop, setError, projectOf, worktreeOf, syncBranches,

@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { fork } from 'node:child_process'
 import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { isProjectChat, type Catalog, type Folder, type History, type Line, type Prompt, type Thread, type Update } from '../shared/protocol.js'
+import { accountProviders } from './accounts.js'
 import { prepareTaskWorktree } from './git.js'
 import { agentDir, chatDir, sessionsDir } from './paths.js'
-import { ai, pi } from './sdk.js'
+import { ai, pi, sdkArgs } from './sdk.js'
 import { webTools } from './web.js'
 
 // Pine owns the agent profile. ModelRuntime still uses Pi's models and credentials.
@@ -23,9 +24,21 @@ interface Run {
 }
 const runs = new Map<string, Run>()
 
-export async function catalog(): Promise<Catalog> {
+export const getDeviceId = () => globalSettings().getOrCreateDeviceId()
+export const agentsRunning = () => runs.size > 0
+
+export async function catalog(mode: 'background' | 'refresh' | null = null): Promise<Catalog> {
+  // Restore the same Pi cache that new prompts read. Pi handles credentials,
+  // version-compatible provider catalogs, freshness, and atomic cache writes.
   const runtime = await pi.ModelRuntime.create()
   try {
+    let warning: string | undefined
+    if (mode && process.env.PI_OFFLINE === undefined) {
+      const result = await runtime.refresh({
+        allowNetwork: true, force: mode === 'refresh', signal: AbortSignal.timeout(12_000),
+      })
+      if (result.aborted || result.errors.size) warning = 'Some providers could not refresh. Using cached models.'
+    } else if (mode) warning = 'Pi is offline. Using cached models.'
     const settings = globalSettings()
     const models = (await runtime.getAvailable()).map(model => ({
       key: model.provider + '/' + model.id, provider: model.provider,
@@ -34,7 +47,7 @@ export async function catalog(): Promise<Catalog> {
     }))
     const preferred = settings.getDefaultProvider() + '/' + settings.getDefaultModel()
     return {
-      models, version: pi.VERSION,
+      models, providers: accountProviders(runtime), version: pi.VERSION, warning,
       defaultModel: models.find(m => m.key === preferred)?.key ?? models[0]?.key,
       defaultLevel: settings.getDefaultThinkingLevel() ?? 'medium',
     }
@@ -45,8 +58,8 @@ export async function catalog(): Promise<Catalog> {
 
 export async function list(): Promise<Thread[]> {
   const entries = await new Promise<(Thread & { path: string })[]>((resolve, reject) => {
-    const worker = fork(new URL('./index-worker.js', import.meta.url), [sessionDir()], {
-      execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+    const worker = fork(new URL('./index-worker.js', import.meta.url), [...sdkArgs, sessionDir()], {
+      execPath: process.execPath, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     })
     worker.once('message', rows => resolve(rows as (Thread & { path: string })[]))
     worker.once('error', reject)
@@ -232,11 +245,14 @@ export async function stop(id: string) {
   await run.session?.abort()
 }
 
-export function shutdown() {
+const background = new Set<Promise<void>>()
+
+export async function shutdown() {
   for (const run of runs.values()) {
     run.titleController?.abort()
     run.session?.dispose()
   }
+  await Promise.allSettled(background)
 }
 
 export async function prompt(input: Prompt, emit: (update: Update) => void) {
@@ -403,7 +419,10 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
     runs.delete(id)
     run.session?.dispose()
     // A slow title must not hold the conversation open or block the next prompt.
-    if (naming) void naming.then(() => runtime?.dispose()).catch(() => {})
-    else await runtime?.dispose()
+    if (naming) {
+      const done = naming.then(() => runtime?.dispose()).catch(() => {})
+      background.add(done)
+      void done.finally(() => background.delete(done))
+    } else await runtime?.dispose()
   }
 }

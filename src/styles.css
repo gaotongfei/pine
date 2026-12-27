@@ -265,7 +265,24 @@ dialog::backdrop { background: #0007 }
 .dialog-heading { justify-content: space-between; color: var(--strong); font-weight: 570; font-size: 15px; padding: 12px 16px }
 .settings { padding: 17px 20px; font-size: 12.5px }
 .settings .row { min-height: 30px }
-.settings p, .git-panel form p { line-height: 1.6; color: var(--sub); font-size: 12px }
+.intro p, .settings p, .git-panel form p { line-height: 1.6; color: var(--sub); font-size: 12px }
+.intro p { max-width: min(350px, 85cqw); margin: 12px auto }
+.runtime-actions { margin-top: 8px; flex-wrap: wrap }
+.accounts { border-bottom: 1px solid var(--edge); margin-bottom: 15px }
+.accounts .row + .row { margin-top: 7px }
+.providers .row { padding: 6px 10px; min-height: 46px }
+.providers small { display: block; margin-top: 3px; max-width: none }
+.login-step { padding: 16px 20px; line-height: 1.6; overflow-wrap: anywhere }
+.login-step p { margin: 0 0 10px; color: var(--sub) }
+.login-step label { display: block; margin-bottom: 7px }
+.login-step button + form, .login-step [role=status] { margin-top: 12px }
+.login-step [role=status] { margin-bottom: 0; font-size: 12px }
+.login-step .copy { opacity: 1 }
+.login-step code { font-size: 18px; color: var(--mint); user-select: text; -webkit-user-select: text }
+.login-step .row:has(code) { margin-bottom: 10px }
+.login-step input { border: 1px solid var(--border); padding: 6px 9px; border-radius: 6px; background: var(--bg) }
+.login-step input:focus { border-color: var(--mint) }
+p[role=status] { overflow-wrap: anywhere; max-height: 80px; overflow: auto; user-select: text; -webkit-user-select: text }
 .settings .overline { padding: 19px 0 10px; margin-top: 10px; border-top: 1px solid var(--edge) }
 .notify { width: 100%; margin: 8px -5px 0; padding: 8px 5px }
 .worktree-choice { margin-top: 12px }

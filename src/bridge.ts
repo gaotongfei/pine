@@ -1,13 +1,24 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification'
-import type { API, Update } from '../shared/protocol'
+import type { API, LoginUpdate, Update } from '../shared/protocol'
 
 let sequence = 0
 let disconnected: Error | undefined
 const requests = new Map<number, { resolve: (value: never) => void; reject: (e: Error) => void }>()
-type Message = Update | { type: 'fatal'; error: string } | { type: 'reply'; seq: number; error?: string; result: never }
+type Message = Update | LoginUpdate | { type: 'fatal'; error: string } | { type: 'reply'; seq: number; error?: string; result: never }
 
-export async function connect(update: (event: Update) => void, fatal: (message: string) => void) {
+export type RuntimeAction = 'start' | 'install' | 'rollback'
+export interface RuntimeStatus {
+  source: 'existing' | 'managed' | 'development' | null
+  version: string | null
+  rollback: string | null
+  notice: string | null
+}
+
+export const checkPi = (current: string | null) => invoke<[string, boolean]>('check_pi', { current })
+
+export async function connect(action: RuntimeAction, expected: string | undefined,
+  update: (event: Update | LoginUpdate) => void, fatal: (message: string) => void) {
   const events = new Channel<string>()
   events.onmessage = raw => {
     const message: Message = JSON.parse(raw)
@@ -26,7 +37,9 @@ export async function connect(update: (event: Update) => void, fatal: (message: 
       update(message)
     }
   }
-  await invoke('start_bridge', { events })
+  const status = await invoke<RuntimeStatus>('change_runtime', { action, expected, events })
+  if (status.version) disconnected = undefined
+  return status
 }
 
 export function request<K extends keyof API>(method: K, input: API[K][0]): Promise<API[K][1]> {

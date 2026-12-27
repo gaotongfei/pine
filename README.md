@@ -4,9 +4,34 @@
 
 A compact macOS desktop client for Pi.
 
-## Run
+## Getting started
 
-Requires macOS, Node.js 22.19+ (tested with Node 24), Git, Xcode command-line tools, and a current Rust toolchain. Connect a model with Pi's `/login` or your normal Pi provider configuration.
+Open **Pine.app** on macOS 13.5 or later (Apple Silicon or Intel). You don't need to install Node.js, npm or the Pi CLI. Pine looks for a compatible Pi SDK in Pi's managed installation (`~/.pi/agent/install`) and common global npm installations. If it can't use one, click **Install Pi for Pine**. The first download requires an internet connection.
+
+## AI Accounts
+
+If you already use Pi, Pine picks up your configured models and credentials. Otherwise, click **Choose provider** after installation. You can also open **Settings → AI Accounts → Connect account** (⌘,) at any time. No terminal is required.
+
+- **Sign in** uses the provider's account flow. Follow the prompts in Pine and your default browser. Some providers show a device code to enter in the browser or let you paste a redirect URL back into Pine.
+- **API key** opens Pi's setup prompts for that provider. Paste the key itself, not a shell command or environment variable. Models refresh automatically after you connect. Saving a key doesn't verify your plan or quota.
+- Pi stores and renews credentials in its own profile (`~/.pi/agent/auth.json` by default). **Disconnect** removes the saved credential for both Pine and the Pi CLI after confirmation. It does not cancel a subscription or revoke a key at the provider. Finish running agents before changing accounts.
+
+Keys supplied by your environment or [Pi provider configuration](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/providers.md) are managed there. Finder won't inherit keys exported only by your shell. Use **Refresh models** after changing credentials outside Pine.
+
+## Pi Runtime
+
+Open **Settings → Pi Runtime** (⌘,) to see the source, active version and latest release.
+
+- **Install for Pine** switches from an existing CLI to an independent copy. **Check for updates** and **Update Pi** work without upgrading Pine. Automatic checks run at startup and daily unless disabled. Pine never installs an update without your approval or updates your CLI.
+- Pine uses the official `pi.dev` installer metadata and lockfiles. Private npm verifies package integrity and runs `ci` without lifecycle scripts. Releases live side by side in `~/Library/Application Support/app.pine.desktop/pi-runtime/`. Pi is not bundled in the app.
+- Finish running agents before switching. Pine starts the candidate bridge, checks the Node engine, SDK features and cached catalog, then atomically switches without reloading the window or clearing drafts. If the candidate fails, the old bridge stays connected. If a release needs newer Node.js, update Pine first. **Roll back** returns to the previous working installation if it is still present. At launch Pine also tries the previous installation if the selected one no longer works.
+- **Refresh models** checks configured providers independently of Pi releases. Pine shows Pi's cached models first, refreshes in the background at startup, every four hours and when back online, and makes compatible chat models available to new runs immediately. **Refresh history** only reindexes sessions. `PI_OFFLINE` disables network refresh and runtime downloads.
+
+The bridge and session indexer use the same private Node executable and SDK. Pine doesn't install commands globally, edit shell startup files or put its own Node or npm on `PATH`. Project shell commands still use your environment. Git features require Git.
+
+## Development
+
+Building from source requires macOS, Node.js 22.19+ with npm (tested with Node 24), Git, Xcode command-line tools and a current Rust toolchain.
 
 ```sh
 npm ci
@@ -22,6 +47,10 @@ npm run build
 open src-tauri/target/release/bundle/macos/Pine.app
 ```
 
+Development and tests use the Pi SDK pinned in `package-lock.json` by default. Development runtime selections are separate from production. The build runs `scripts/prepare-node.mjs` for the Cargo target, downloads the official Node 24 LTS archive and verifies its pinned SHA-256 before extraction. Archives are cached under `src-tauri/binaries/`. Tauri signs the Node sidecar with the JIT entitlement required by V8 and includes npm as a private resource.
+
+The default build targets the host architecture. With the matching Rust target installed, use `npm run build -- --target aarch64-apple-darwin` or `npm run build -- --target x86_64-apple-darwin` for an architecture-specific app.
+
 ## Agent files
 
 Pine keeps agent data in `~/.pine/`:
@@ -32,3 +61,16 @@ Pine keeps agent data in `~/.pine/`:
 - `worktrees/<repo>/` — Git worktrees created for tasks.
 
 Pine uses your Pi installation for models and credentials and can also open Pi CLI sessions. To browse Pine’s default transcripts in the terminal, run `pi --session-dir ~/.pine/sessions --resume`.
+
+## Verification
+
+```sh
+npm run check
+npm test
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+npm run build
+npm run test:app
+```
+
+The tests use temporary homes, projects, credentials and sessions, a loopback browser callback, and mocked provider responses. `test:app` is a separate online smoke test. It verifies the signature, launches the native app in an isolated home with `/usr/bin:/bin` on PATH, tests real Pi downloads, activation, account setup with a dummy key, indexing and rollback using the signed resources, and relaunches offline. It needs a macOS desktop session and access to pi.dev and the npm registry.

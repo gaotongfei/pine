@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import type { API, Update } from '../shared/protocol.js'
+import type { API, Catalog, Update } from '../shared/protocol.js'
 
 function send(value: object) {
   process.stdout.write('pine:' + JSON.stringify(value) + '\n')
@@ -13,8 +13,26 @@ console.debug = console.error
 async function main() {
   const sessions = await import('./sessions.js')
   const git = await import('./git.js')
+  const { Accounts } = await import('./accounts.js')
+  const accounts = new Accounts(send, sessions.getDeviceId)
+  // Exercise the real SDK and cached provider data before Rust commits a switch.
+  // Hand the result to the UI once, without a second credential lookup.
+  let initial: Catalog | undefined = await sessions.catalog()
   const handlers: { [K in keyof API]: (input: API[K][0]) => API[K][1] | Promise<API[K][1]> } = {
-    list: sessions.list, catalog: sessions.catalog, projects: git.projects,
+    list: sessions.list, projects: git.projects,
+    catalog: mode => {
+      const cached = initial
+      initial = undefined
+      return !mode && cached ? cached : sessions.catalog(mode)
+    },
+    account: input => {
+      if (sessions.agentsRunning()) throw new Error('Wait for running agents to finish before changing accounts.')
+      initial = undefined
+      return accounts.change(input)
+    },
+    answerLogin: input => accounts.answer(input),
+    openLoginLink: input => accounts.open(input),
+    cancelLogin: id => accounts.cancel(id),
     history: ({ id, version }) => sessions.history(id, version),
     prompt: input => sessions.prompt(input, (event: Update) => send(event)),
     stop: sessions.stop, git: git.repository, patch: git.patch,
@@ -36,10 +54,12 @@ async function main() {
       send({ type: 'reply', seq, error: e instanceof Error ? e.message : String(e) })
     }
   })
-  reader.on('close', () => {
-    sessions.shutdown()
+  reader.on('close', async () => {
+    accounts.cancel()
+    await sessions.shutdown()
     process.exit(0)
   })
+  send({ type: 'ready', version: initial.version })
 }
 
 main().catch(err => {
