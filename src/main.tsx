@@ -9,9 +9,10 @@ import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
 import { GitPanel, PullRequestLink } from './GitPanel'
-import { Origin, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
+import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree } from './sessionArchive'
+import { ArchiveDialog, Origin, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
-import { isDraft, nameOf, reason, usePine, type Workspace } from './usePine'
+import { isDraft, nameOf, reason, usePine, type Task, type Workspace } from './usePine'
 import './styles.css'
 
 function App() {
@@ -20,7 +21,7 @@ function App() {
   const { task, sessions, openTask, newTask, setError, projectOf } = pine
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
-  const [dialog, setDialog] = useState<DialogName>()
+  const [dialog, setDialog] = useState<DialogName | { task: Task; tree: ArchiveWorktree }>()
   const [panel, showPanel] = useState<'changes' | 'git'>()
   const [git, setGit] = useState<{ cwd: string; repo: Repository | null }>()
   const repo = git?.cwd === cwd ? git.repo : undefined
@@ -57,12 +58,39 @@ function App() {
     }
   }, [cwd, revision, inFolder])
 
-  function pin(paths: string[]) {
-    localStorage.projects = JSON.stringify(paths)
-    setPinned(paths)
+  useEffect(() => {
+    try { localStorage.projects = JSON.stringify(pinned) }
+    catch (e) { setError('Could not save pinned projects: ' + reason(e)) }
+  }, [pinned])
+
+  function removed(path: string) {
+    setPinned(paths => paths.filter(f => f !== path && !f.startsWith(path + '/')))
+    pine.worktreeRemoved(path)
+  }
+  function archive(t: Task, choice = readWorktreeChoice(), remember = false) {
+    const tree = pine.archiveTree(t)
+    if (tree && choice === 'ask') {
+      setDialog({ task: t, tree })
+      return
+    }
+    setDialog(undefined)
+    // Never remove files unless the session was successfully archived first.
+    if (!pine.setArchived(t, true) || !tree) return
+    if (remember) {
+      try { writeWorktreeChoice(choice) }
+      catch (e) { setError('Could not save your worktree preference: ' + reason(e)) }
+    }
+    if (choice !== 'delete') return
+    if (typeof dialog === 'object' && (dialog.tree.path !== tree.path || dialog.tree.branch !== tree.branch)) {
+      setError('Session archived. The worktree changed and was not deleted.')
+      return
+    }
+    void request('manage', { cwd: tree.root, action: 'removeTree', value: tree.path, expectedBranch: tree.branch })
+      .then(() => { removed(tree.path); refresh() })
+      .catch(e => setError(`Session archived. Could not delete worktree “${tree.branch}”: ${reason(e)}`))
   }
   function project(path: string, moveDraft = false, workspace?: Workspace) {
-    pin([path, ...pinned.filter(f => f !== path)])
+    setPinned(paths => [path, ...paths.filter(f => f !== path)])
     newTask(path, moveDraft, workspace)
   }
   async function pick(moveDraft = false) {
@@ -102,7 +130,7 @@ function App() {
   })
 
   return <div className={'shell' + (sidebar ? '' : ' no-sidebar')}>
-    {sidebar && <Sidebar {...{ pine, folders }} pick={() => pick()} collapse={() => showSidebar(false)}
+    {sidebar && <Sidebar {...{ pine, folders, archive }} pick={() => pick()} collapse={() => showSidebar(false)}
       showDialog={setDialog}/>}
     <main>
       <header data-tauri-drag-region>
@@ -147,11 +175,13 @@ function App() {
         </section>
         {panel && repo && cwd && <GitPanel key={panel} cwd={cwd} repo={repo} changes={panel === 'changes'}
           refresh={refresh} close={() => showPanel(undefined)} open={path => project(path, false, 'local')}
-          removed={path => pin(pinned.filter(f => f !== path))}/>}
+          removed={removed}/>}
       </div>
     </main>
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}
-    {dialog && dialog !== 'settings' && <SearchDialog {...{ folders, pine }} mode={dialog} close={() => setDialog(undefined)}/>}
+    {typeof dialog === 'object' && <ArchiveDialog {...dialog} close={() => setDialog(undefined)}
+      choose={(choice, remember) => archive(dialog.task, choice, remember)}/>}
+    {typeof dialog === 'string' && dialog !== 'settings' && <SearchDialog {...{ folders, pine }} mode={dialog} close={() => setDialog(undefined)}/>}
   </div>
 }
 

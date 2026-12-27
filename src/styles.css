@@ -268,6 +268,13 @@ dialog::backdrop { background: #0007 }
 .settings p, .git-panel form p { line-height: 1.6; color: var(--sub); font-size: 12px }
 .settings .overline { padding: 19px 0 10px; margin-top: 10px; border-top: 1px solid var(--edge) }
 .notify { width: 100%; margin: 8px -5px 0; padding: 8px 5px }
+.worktree-choice { margin-top: 12px }
+.worktree-choice select { color: var(--text); font-family: inherit; border-radius: 6px; cursor: pointer }
+.archive-options { overflow-wrap: anywhere; line-height: 1.5 }
+.archive-options .worktree-path { font-family: var(--mono); user-select: text; -webkit-user-select: text }
+.archive-options label { cursor: pointer }
+.archive-options input { margin: 0; width: 14px; height: 14px; accent-color: var(--mint) }
+.archive-options + .dialog-foot { color: var(--text) }
 .toggle { background: var(--active); width: 23px; height: 17px; display: grid; place-items: center; border-radius: 8px; margin-left: auto }
 .toggle svg { width: 12px; stroke-width: 2.7 }
 [aria-checked=true] .toggle { background: var(--mint); color: #142920 }

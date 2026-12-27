@@ -243,7 +243,7 @@ export async function patch({ cwd, path }: { cwd: string; path: string }) {
   }
 }
 
-export async function manage({ cwd, action, value }: GitAction, busy: () => string[]) {
+export async function manage({ cwd, action, value, expectedBranch }: GitAction, busy: () => string[]) {
   const repo = await repository(cwd)
   if (!repo) throw new Error('Not a Git repository')
   const { root, trees, branches } = repo
@@ -252,11 +252,13 @@ export async function manage({ cwd, action, value }: GitAction, busy: () => stri
     return !rel.startsWith('..') && !isAbsolute(rel)
   })
   if (action === 'removeTree') {
-    if (!trees.slice(1).some(tree => tree.path === value) || value === root) {
-      throw new Error('Only a different linked worktree can be removed.')
+    const tree = trees.slice(1).find(tree => tree.path === value)
+    if (!tree || value === root) throw new Error('Only a different linked worktree can be removed.')
+    if (expectedBranch !== undefined && tree.branch !== expectedBranch) {
+      throw new Error('The worktree branch has changed.')
     }
-    if (isBusy(value)) throw new Error('An agent is running in that worktree.')
     if ((await changes(value)).length) throw new Error('Worktree has uncommitted changes.')
+    if (isBusy(value)) throw new Error('An agent is running in that worktree.')
     await git(root, 'worktree', 'remove', '--', value)
     return cwd
   }

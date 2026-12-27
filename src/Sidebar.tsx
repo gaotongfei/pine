@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Archive, ArchiveRestore, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
-  LoaderCircle, MessageCircle, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen,
+  GitFork, LoaderCircle, MessageCircle, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
 } from 'lucide-react'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
+import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type WorktreeChoice } from './sessionArchive'
 import { canArchive, isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
 function ago(date: number) {
@@ -35,10 +36,10 @@ export type DialogName = 'settings' | 'search' | 'running' | 'archive'
 
 type SidebarProps = {
   pine: Pine; folders: string[]; pick: () => void; collapse: () => void
-  showDialog: (name: DialogName) => void
+  showDialog: (name: DialogName) => void; archive: (task: Task) => void
 }
 
-export function Sidebar({ pine, folders, pick, collapse, showDialog }: SidebarProps) {
+export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: SidebarProps) {
   const { task, sessions, archived, newTask, openTask, projectOf, worktreeOf } = pine
   const folderOf = (t: Task) => t.cwd && projectOf(t.cwd)
   const activeFolder = folderOf(task)
@@ -61,7 +62,7 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog }: SidebarPr
         {!draft && <time>{ago(t.updated)}</time>}
       </button>
       {canArchive(t) && <button className="icon archive" title="Archive session" aria-label={'Archive session: ' + t.title}
-        onClick={() => pine.setArchived(t, true)}><Archive/></button>}
+        onClick={() => archive(t)}><Archive/></button>}
     </div>
   }
   const chats = sessions.filter(t => t.cwd === null && (!isDraft(t) || t.draft || t.files?.length))
@@ -179,9 +180,40 @@ export function SearchDialog({ mode, folders, pine, close }: {
   </Dialog>
 }
 
+export function ArchiveDialog({ task, tree, choose, close }: {
+  task: Task; tree: ArchiveWorktree; close: () => void
+  choose: (choice: 'keep' | 'delete', remember: boolean) => void
+}) {
+  const [remember, setRemember] = useState(false)
+  return <Dialog label="Delete worktree too?" close={close}>
+    <div className="dialog-heading">Delete worktree too?<Close onClick={close}/></div>
+    <div className="settings archive-options">
+      <strong>Archiving “{task.title}”</strong>
+      <p className="worktree-path">{tree.path}</p>
+      <p>Deleting this folder also removes ignored files. Pine keeps the Git branch <strong>{tree.branch}</strong> and session history. Restoring the session won’t recreate the folder.</p>
+      <label className="row"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/>
+        Remember my choice <small>Change it in Settings</small>
+      </label>
+    </div>
+    <div className="dialog-foot">
+      <button className="btn" onClick={close}>Cancel</button>
+      <button className="btn push" onClick={() => choose('keep', remember)}>Archive only</button>
+      <button className="btn danger" onClick={() => choose('delete', remember)}><Trash2/>Archive and delete</button>
+    </div>
+  </Dialog>
+}
+
 export function Settings({ pine, close }: { pine: Pine; close: () => void }) {
   const [enabled, set] = useState(localStorage.notifications !== 'off')
+  const [worktree, setWorktree] = useState(readWorktreeChoice)
   const [error, setError] = useState('')
+  function changeWorktree(choice: WorktreeChoice) {
+    setError('')
+    try {
+      writeWorktreeChoice(choice)
+      setWorktree(choice)
+    } catch (e) { setError('Could not save your worktree preference: ' + reason(e)) }
+  }
   async function toggle() {
     setError('')
     try {
@@ -201,7 +233,15 @@ export function Settings({ pine, close }: { pine: Pine; close: () => void }) {
       <button className="row notify" role="switch" aria-checked={enabled} onClick={toggle}><Bell/>Notify when background tasks finish
         <span className="toggle">{enabled && <Check/>}</span>
       </button>
-      {error && <p className="danger">{error}</p>}
+      <label className="row worktree-choice"><GitFork/>When archiving a session
+        <select className="btn push" value={worktree} onChange={e => changeWorktree(e.target.value as WorktreeChoice)}>
+          <option value="ask">Ask every time</option>
+          <option value="keep">Keep worktree</option>
+          <option value="delete">Delete worktree</option>
+        </select>
+      </label>
+      <p>Only clean worktrees not used by another open session can be deleted. Deletion keeps the Git branch but removes ignored files.</p>
+      {error && <p className="error">{error}</p>}
       <div className="overline">Keyboard shortcuts</div>
       {Object.entries({
         'New chat': '⌘ N', 'Open project': '⌘ O', 'Search': '⌘ K', 'Toggle sidebar': '⌘ B',

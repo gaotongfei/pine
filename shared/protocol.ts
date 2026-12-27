@@ -94,6 +94,7 @@ export interface GitAction {
   cwd: string
   action: 'switch' | 'create' | 'addTree' | 'removeTree'
   value: string
+  expectedBranch?: string // Fail closed if the archived worktree has since switched branches.
 }
 
 // The browser never receives provider credentials or Pi session file paths.

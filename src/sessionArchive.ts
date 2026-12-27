@@ -1,6 +1,35 @@
+import type { Project } from '../shared/protocol'
 import type { Task } from './usePine'
 
 const storageKey = 'pine.archivedSessions'
+const worktreeKey = 'pine.worktreeOnArchive'
+
+export type WorktreeChoice = 'ask' | 'keep' | 'delete'
+export type ArchiveWorktree = { root: string; path: string; branch: string }
+
+export function readWorktreeChoice(): WorktreeChoice {
+  try {
+    const choice = localStorage.getItem(worktreeKey)
+    if (choice === 'keep' || choice === 'delete') return choice
+  } catch { /* Never infer permission to delete from a storage error. */ }
+  return 'ask'
+}
+
+export function writeWorktreeChoice(choice: WorktreeChoice) {
+  if (choice === 'ask') localStorage.removeItem(worktreeKey)
+  else localStorage.setItem(worktreeKey, choice)
+}
+
+export function worktreeForArchive(task: Task, sessions: Task[], projects: Record<string, Project>): ArchiveWorktree | undefined {
+  const project = task.cwd ? projects[task.cwd] : undefined
+  // Missing or pruned checkouts can have a display group but no live branch.
+  if (!project?.worktree || !project.branch || project.branch === 'Detached HEAD') return
+  const { root, worktree: path, branch } = project
+  if (path === root || sessions.some(other => other.id !== task.id && other.cwd && (
+    projects[other.cwd]?.worktree === path || other.cwd === path || other.cwd.startsWith(path + '/')
+  ))) return
+  return { root, path, branch }
+}
 
 // Pi owns the history. Pine only remembers which session IDs to hide.
 export function readArchive(): Set<string> {
