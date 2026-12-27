@@ -1,17 +1,17 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { fork } from 'node:child_process'
 import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { isProjectChat, type Catalog, type Folder, type History, type Line, type Prompt, type Thread, type Update } from '../shared/protocol.js'
 import { prepareTaskWorktree } from './git.js'
+import { agentDir, chatDir, sessionsDir } from './paths.js'
 import { ai, pi } from './sdk.js'
 import { webTools } from './web.js'
 
-const agentDir = pi.getAgentDir()
-const chatDir = join(process.cwd(), 'chats')
+// Pine owns the agent profile. ModelRuntime still uses Pi's models and credentials.
+mkdirSync(agentDir, { recursive: true, mode: 0o700 })
 const webToolNames = webTools.map(tool => tool.name)
 const globalSettings = () => pi.SettingsManager.create(chatDir, agentDir, { projectTrusted: false })
-const customDir = () => process.env.PI_CODING_AGENT_SESSION_DIR || globalSettings().getSessionDir()
+const sessionDir = () => process.env.PI_CODING_AGENT_SESSION_DIR || globalSettings().getSessionDir() || sessionsDir
 const stored = new Map<string, { path: string; cwd: string | null }>()
 interface Run {
   cwd: string | null
@@ -45,7 +45,7 @@ export async function catalog(): Promise<Catalog> {
 
 export async function list(): Promise<Thread[]> {
   const entries = await new Promise<(Thread & { path: string })[]>((resolve, reject) => {
-    const worker = fork(new URL('./index-worker.js', import.meta.url), [customDir() ?? ''], {
+    const worker = fork(new URL('./index-worker.js', import.meta.url), [sessionDir()], {
       execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     })
     worker.once('message', rows => resolve(rows as (Thread & { path: string })[]))
@@ -182,7 +182,8 @@ function managerFor(id: string, folder: Folder) {
     if (!id.startsWith('pine-')) throw new Error('Session file not found')
   }
   validateNewId(id, folder)
-  const manager = pi.SessionManager.create(folder ?? chatDir, customDir(), { id })
+  const manager = pi.SessionManager.create(folder ?? chatDir, sessionDir(), { id })
+  mkdirSync(manager.getSessionDir(), { recursive: true, mode: 0o700 })
   stored.set(id, { cwd: folder, path: manager.getSessionFile()! })
   return { manager, created: true }
 }
@@ -357,13 +358,13 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
       if (run.stopped) return
     }
     const cwd = run.cwd ?? chatDir
-    if (standalone) mkdirSync(chatDir, { recursive: true })
+    if (standalone) mkdirSync(chatDir, { recursive: true, mode: 0o700 })
     if (!cwd || !statSync(cwd).isDirectory()) throw new Error('The project folder is missing.')
     const info = managerFor(id, run.cwd)
     run.manager = info.manager
     created = info.created
     const { session } = await pi.createAgentSession({
-      cwd, sessionManager: run.manager, modelRuntime: runtime, model, thinkingLevel: level,
+      cwd, agentDir, sessionManager: run.manager, modelRuntime: runtime, model, thinkingLevel: level,
       ...(tools ? {
         noTools: 'all' as const, tools, customTools: webTools, excludeTools: ['mcp__*'],
         resourceLoader: chatResources(projectChat), settingsManager: pi.SettingsManager.inMemory(),

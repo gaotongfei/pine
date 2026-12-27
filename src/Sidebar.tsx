@@ -196,7 +196,8 @@ export function Settings({ pine, close }: { pine: Pine; close: () => void }) {
       <div className="row"><PineMark size={18}/>Pi SDK {pine.catalog?.version}<span className="muted">· {pine.models.length} models</span>
         <button className="btn push" disabled={pine.loading} onClick={pine.refresh}><RefreshCw className={pine.loading ? 'spin' : ''}/>Refresh</button>
       </div>
-      <p>Models, credentials and sessions come from your local Pi installation. Use Pi’s /login command to connect a provider.</p>
+      <p>Pine uses your local Pi models and credentials. Use Pi’s /login command to connect a provider.</p>
+      <p>Agent settings and instructions live in <code>~/.pine/agent/</code>.</p>
       <button className="row notify" role="switch" aria-checked={enabled} onClick={toggle}><Bell/>Notify when background tasks finish
         <span className="toggle">{enabled && <Check/>}</span>
       </button>

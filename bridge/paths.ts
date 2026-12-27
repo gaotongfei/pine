@@ -1,0 +1,8 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+const pine = join(homedir(), '.pine')
+export const agentDir = join(pine, 'agent')
+export const chatDir = join(pine, 'chats')
+export const sessionsDir = join(pine, 'sessions')
+export const worktreesDir = join(pine, 'worktrees')
