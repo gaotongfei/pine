@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, realpath, rmdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type { Change, GitAction, Project, PullRequestAction, Repository } from '../shared/protocol.js'
+import { worktreesDir } from './paths.js'
 
 const run = promisify(execFile)
 async function git(cwd: string, ...args: string[]) {
@@ -200,8 +201,7 @@ export async function prepareTaskWorktree(cwd: string) {
     const branches = await git(cwd, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads')
     // A branch like feature/demo also prevents creating feature.
     const taken = new Set(branches.split('\n').map(branch => branch.split('/')[0]))
-    // The bridge runs in Pine's app data directory, outside the source checkout.
-    const parent = join(process.cwd(), 'worktrees', basename(root))
+    const parent = join(worktreesDir, basename(root))
     await mkdir(parent, { recursive: true })
     for (let n = 1; ; n++) {
       const name = n === 1 ? base : `${base}-${n}`

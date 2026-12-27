@@ -12,14 +12,21 @@ import { after, test } from 'node:test'
 const previous = process.cwd()
 const root = mkdtempSync(join(tmpdir(), 'pine-sdk-'))
 process.chdir(root)
-process.env.HOME = root
+const home = join(process.cwd(), 'home')
+mkdirSync(home)
+process.env.HOME = home
 process.env.PI_CODING_AGENT_DIR = join(root, 'agent')
 delete process.env.PI_CODING_AGENT_SESSION_DIR
 const dir = process.env.PI_CODING_AGENT_DIR
+const pine = join(home, '.pine')
+const agent = join(pine, 'agent')
+const sessions = join(pine, 'sessions')
+const chats = join(pine, 'chats')
 const project = join(root, 'project')
 mkdirSync(project)
 mkdirSync(dir)
-writeFileSync(join(dir, 'AGENTS.md'), 'global-context-marker')
+mkdirSync(agent, { recursive: true })
+writeFileSync(join(agent, 'AGENTS.md'), 'pine-context-marker')
 writeFileSync(join(project, 'AGENTS.md'), 'project-context-marker')
 writeFileSync(join(project, 'answer.txt'), 'project-file-marker')
 
@@ -96,8 +103,8 @@ writeFileSync(join(dir, 'models.json'), JSON.stringify({
     models: [{ id: 'tiny', name: 'Local test', input: ['text', 'image'] }],
   } },
 }))
-writeFileSync(join(dir, 'settings.json'), JSON.stringify({
-  defaultProvider: 'pine-test', defaultModel: 'tiny', retry: { enabled: false },
+writeFileSync(join(agent, 'settings.json'), JSON.stringify({
+  defaultProvider: 'pine-test', defaultModel: 'tiny', defaultThinkingLevel: 'low', retry: { enabled: false },
 }))
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
@@ -115,6 +122,7 @@ const coding = ['bash', 'edit', 'read', 'write']
 test('standalone chats stream, accept attachments, and receive only web tools and no context files', { timeout: 12000 }, async () => {
   const models = await catalog()
   assert.equal(models.defaultModel, 'pine-test/tiny')
+  assert.equal(models.defaultLevel, 'low')
   const message = input(null, 'summarize')
   message.attachments.push({ name: 'note.txt', mime: 'text/plain', content: 'user-provided-note' })
   const events = []
@@ -135,6 +143,7 @@ test('standalone chats stream, accept attachments, and receive only web tools an
   const transcript = JSON.stringify(requests.at(-1).messages)
   assert.match(transcript, /user-provided-note/)
   assert.doesNotMatch(transcript, /context-marker/)
+  assert.ok(pi.SessionManager.findById(chats, message.id, sessions))
   const threads = await list()
   const saved = threads.find(t => t.id === message.id)
   assert.equal(saved.pine, true)
@@ -248,6 +257,8 @@ test('project sessions use their own working folder and record tool calls', asyn
   const events = []
   await prompt(message, e => events.push(e))
   assert.deepEqual(activeTools(), coding)
+  assert.ok(pi.SessionManager.findById(project, message.id, sessions))
+  assert.match(JSON.stringify(requests.at(-1).messages), /pine-context-marker/)
   assert.match(JSON.stringify(requests.at(-1).messages), /project-context-marker/)
   assert.match(JSON.stringify(requests.at(-1).messages), /project-file-marker/)
   assert.ok(events.some(e => e.type === 'line' && e.line.role === 'tool' && e.line.output))
@@ -285,6 +296,7 @@ test('parallel tasks reuse their AI titles for unique worktrees and resume in th
     const tree = events[0]
     assert.equal(tree.type, 'worktree')
     assert.equal(tree.project.root, cwd)
+    assert.equal(tree.project.worktree, join(pine, 'worktrees', basename(cwd), tree.project.branch))
     assert.equal(tree.cwd, join(tree.project.worktree, 'app src'))
     assert.equal(readFileSync(join(tree.cwd, 'answer.txt'), 'utf8'), content)
     return tree
@@ -374,6 +386,16 @@ test('failed worktree setup never runs the agent in the source checkout', async 
   await prompt(message, () => {})
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'in place')
   assert.equal((await repository(cwd)).trees.length, 1)
+})
+
+test('an explicit session folder is used for both saving and listing', async t => {
+  const custom = join(root, 'custom sessions')
+  process.env.PI_CODING_AGENT_SESSION_DIR = custom
+  t.after(() => { delete process.env.PI_CODING_AGENT_SESSION_DIR })
+  const next = input(null, 'custom history')
+  await prompt(next, () => {})
+  assert.ok(pi.SessionManager.findById(chats, next.id, custom))
+  assert.ok((await list()).some(t => t.id === next.id))
 })
 
 test('Pi sessions resume in place and retain their original provenance', async () => {

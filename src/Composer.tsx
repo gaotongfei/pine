@@ -252,7 +252,7 @@ export function Composer({ pine, repo, folders, pick }: {
             {model && <div className="row model-default">
               <span className="truncate" title={model.key}>{model.name}<small>Effort: <span className="capitalize">{level}</span></small></span>
               <button className="btn push" onClick={toggleDefault} disabled={!!task.running || !!task.loading}
-                title={isDefault ? 'Use Pi defaults for new chats and tasks' : 'Use this model and effort for new chats and tasks'}>
+                title={isDefault ? 'Use agent defaults for new chats and tasks' : 'Use this model and effort for new chats and tasks'}>
                 <Star className={isDefault ? 'mint' : ''} fill={isDefault ? 'currentColor' : 'none'}/>
                 {isDefault ? 'Clear default' : 'Set as default'}
               </button>
