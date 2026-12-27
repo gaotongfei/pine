@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createTaskWorktree, manage, patch, projects, repository } from '../bridge-dist/bridge/git.js'
+import { manage, patch, prepareTaskWorktree, projects, repository } from '../bridge-dist/bridge/git.js'
 
 test('local branches, worktrees and diffs including untracked files with spaces', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-')))
@@ -17,7 +17,7 @@ test('local branches, worktrees and diffs including untracked files with spaces'
   const file = join(cwd, path)
   writeFileSync(file, 'first\n')
   assert.equal((await repository(cwd)).hasHead, false)
-  await assert.rejects(createTaskWorktree(cwd), /initial commit/)
+  await assert.rejects(prepareTaskWorktree(cwd), /initial commit/)
   assert.match(await patch({ cwd, path }), /\+first/)
   git('add', '.')
   git('-c', 'user.name=Pine', '-c', 'user.email=pine@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'initial')

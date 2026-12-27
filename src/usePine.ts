@@ -212,11 +212,17 @@ export function usePine(pinned: string[]) {
     const { id, cwd } = task
     const newWorktree = isDraft(task) && workspace === 'worktree'
     const mode = task.sendMode ?? 'steer'
+    const restore = (old: Task): Partial<Task> => ({
+      ...(!task.running && { running: undefined, queue: undefined, sendMode: undefined }),
+      // Until Git succeeds, stopping or failing leaves a retryable worktree draft.
+      ...(old.creatingWorktree && { updated: 0, creatingWorktree: false, workspace: 'worktree' }),
+      draft: old.draft || text, files: old.files?.length ? old.files : attachments,
+    })
     // Pi emits each user line when delivered, which may be after later steering messages.
     patch(id, {
       draft: '', files: [], sendMode: undefined, updated: Date.now(), error: undefined,
       ...(!task.running && {
-        running: newWorktree ? 'Creating worktree' : 'Starting Pi', creatingWorktree: newWorktree,
+        running: newWorktree ? 'Naming and creating worktree' : 'Starting Pi', creatingWorktree: newWorktree,
         partial: '', model: model.key, level,
       }),
     })
@@ -224,7 +230,7 @@ export function usePine(pinned: string[]) {
     try {
       const result = await request('prompt', { id, cwd, newWorktree, text, attachments, model: model.key, level, mode })
       if (!result) return
-      patch(id, old => ({
+      patch(id, old => result.stopped && old.creatingWorktree ? restore(old) : ({
         running: undefined, queue: undefined, sendMode: undefined, partial: '', unread: selected.current !== id,
         title: result.title || old.title, updated: Date.now(), version: result.version ?? old.version,
         lines: result.stopped ? [...old.lines!, { role: 'note', text: 'Stopped' }] : old.lines,
@@ -233,13 +239,7 @@ export function usePine(pinned: string[]) {
         notify(cwd ? nameOf(cwd) + ' · Task finished' : 'Pine · Reply ready', result.title || task.title).catch(() => {})
       }
     } catch (e) {
-      patch(id, old => ({
-        ...(!task.running && { running: undefined, queue: undefined, sendMode: undefined }),
-        // A failed checkout is still a draft. Once Git succeeded, retries must stay in that tree.
-        ...(old.creatingWorktree && { updated: 0, creatingWorktree: false, workspace: 'worktree' as const }),
-        error: reason(e), unread: selected.current !== id,
-        draft: old.draft || text, files: old.files?.length ? old.files : attachments,
-      }))
+      patch(id, old => ({ ...restore(old), error: reason(e), unread: selected.current !== id }))
     }
   }
 
