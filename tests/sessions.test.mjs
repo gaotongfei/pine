@@ -295,12 +295,11 @@ test('parallel tasks reuse their AI titles for unique worktrees and resume in th
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
   const repo = await repository(cwd)
   assert.equal(repo.branch, 'main')
-  assert.equal(new Set(repo.trees.map(t => t.branch)).size, 3)
+  assert.deepEqual(repo.trees.map(t => t.branch).sort(), ['main', 'update-answer-txt-output', 'update-answer-txt-output-2'])
   assert.deepEqual(await projects([a.cwd, b.cwd]), { [a.cwd]: a.project, [b.cwd]: b.project })
   const threads = await list()
   for (const tree of [a, b]) {
     const name = basename(tree.project.worktree)
-    assert.match(name, /^update-answer-txt-output-[a-f0-9]{8}$/)
     assert.equal(repo.trees.find(t => t.path === tree.project.worktree).branch, name)
     const saved = threads.find(t => t.id === tree.id)
     assert.equal(saved.cwd, tree.cwd)
@@ -317,11 +316,12 @@ test('parallel tasks reuse their AI titles for unique worktrees and resume in th
 
 test('a failed summary uses a unique fallback without putting the prompt in Git', async () => {
   const { cwd } = gitProject()
+  execFileSync('git', ['branch', 'task'], { cwd })
   const before = titleRequests.length
   const events = []
   await prompt({ ...input(cwd, 'title unavailable'), newWorktree: true }, e => events.push(e))
   const tree = events.find(e => e.type === 'worktree')
-  assert.match((await repository(tree.cwd)).branch, /^task-[a-f0-9]{12}$/)
+  assert.equal((await repository(tree.cwd)).branch, 'task-2')
   assert.equal(events.find(e => e.type === 'title').text, 'title unavailable')
   assert.equal(history(tree.id).lines.at(-1).text, 'Hello there!')
   assert.equal(titleRequests.length, before + 1)
