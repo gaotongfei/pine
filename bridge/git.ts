@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { lstat, readFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rmdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type { Change, GitAction, Project, PullRequestAction, Repository } from '../shared/protocol.js'
@@ -186,7 +185,8 @@ export async function prepareTaskWorktree(cwd: string) {
     git(cwd, 'rev-parse', '--verify', 'HEAD^{commit}').then(s => s.trim()).catch(() => ''),
   ])
   if (!head) throw new Error('Make an initial commit before creating a worktree, or choose Current folder.')
-  const root = parseTrees(raw)[0].path
+  const trees = parseTrees(raw)
+  const root = trees[0].path
   // Preserve a selected subfolder without silently widening it to the repo root.
   const subdir = prefix.trimEnd().replace(/\/$/, '')
   if (subdir) {
@@ -194,14 +194,34 @@ export async function prepareTaskWorktree(cwd: string) {
     if (type.trim() !== 'tree') throw new Error('This folder is not in HEAD. Commit it first or choose Current folder.')
   }
   return async function add(title: string) {
-    // Only keep words, never path or ref syntax. Identical titles can run in parallel.
+    // Only keep words, never path or ref syntax.
     const words = title.normalize('NFKC').toLowerCase().slice(0, 48).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
-    const id = randomUUID().slice(-12)
-    const name = words ? `${words.join('-')}-${id.slice(-8)}` : `task-${id}`
+    const base = words?.join('-') ?? 'task'
+    const branches = await git(cwd, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads')
+    // A branch like feature/demo also prevents creating feature.
+    const taken = new Set(branches.split('\n').map(branch => branch.split('/')[0]))
     // The bridge runs in Pine's app data directory, outside the source checkout.
-    const worktree = join(process.cwd(), 'worktrees', basename(root), name)
-    await git(cwd, 'worktree', 'add', '-q', '-b', name, worktree, head)
-    return { cwd: join(worktree, subdir), project: { root, worktree, branch: name } }
+    const parent = join(process.cwd(), 'worktrees', basename(root))
+    await mkdir(parent, { recursive: true })
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? base : `${base}-${n}`
+      const worktree = join(parent, name)
+      if (taken.has(name) || trees.some(tree => tree.path === worktree)) continue
+      // Reserve the directory atomically so identical titles can run in parallel.
+      try {
+        await mkdir(worktree)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+        throw error
+      }
+      try {
+        await git(cwd, 'worktree', 'add', '-q', '-b', name, worktree, head)
+        return { cwd: join(worktree, subdir), project: { root, worktree, branch: name } }
+      } catch (error) {
+        await rmdir(worktree).catch(() => {})
+        throw error
+      }
+    }
   }
 }
 
