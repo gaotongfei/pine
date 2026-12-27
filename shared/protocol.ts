@@ -74,6 +74,7 @@ export interface Change {
 export interface Project {
   root: string
   worktree?: string
+  branch?: string
 }
 
 export interface Repository {

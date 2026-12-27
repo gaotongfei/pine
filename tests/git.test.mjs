@@ -33,6 +33,8 @@ test('local branches, worktrees and diffs including untracked files with spaces'
   const tree = await change('addTree', 'feature/demo')
   assert.equal((await repository(tree)).branch, 'feature/demo')
   assert.equal((await repository(cwd)).trees.length, 2)
+  git('-C', tree, 'branch', '-m', 'feature/renamed')
+  assert.deepEqual((await projects([tree]))[tree], { root: cwd, worktree: tree, branch: 'feature/renamed' })
   await assert.rejects(change('removeTree', tree, [tree]), /running/)
   await assert.rejects(change('removeTree', cwd), /linked worktree/)
   await change('removeTree', tree)
@@ -64,7 +66,7 @@ test('project grouping uses Git checkout identity without merging unrelated fold
   assert.equal(await repository(ordinary), null)
   await assert.rejects(repository(pruned)) // A broken checkout must not default to in-place edits.
   const groups = await projects([missing, nested, tree, root, other, ordinary, pruned, unknown, tree])
-  assert.deepEqual(groups[tree], { root, worktree: tree })
+  assert.deepEqual(groups[tree], { root, worktree: tree, branch: 'Detached HEAD' })
   assert.deepEqual(groups[nested], groups[tree])
   assert.deepEqual(groups[pruned], { root, worktree: pruned })
   assert.deepEqual(groups[missing], { root, worktree: missing })
