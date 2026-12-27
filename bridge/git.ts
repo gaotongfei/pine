@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { lstat, mkdir, readFile, realpath, rmdir } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import type { Change, GitAction, Project, Repository } from '../shared/protocol.js'
+import type { Change, GitAction, Project, PullRequestAction, Repository } from '../shared/protocol.js'
 
 const run = promisify(execFile)
 async function git(cwd: string, ...args: string[]) {
@@ -110,6 +110,71 @@ export async function repository(cwd: string): Promise<Repository | null> {
     hasHead: !branch || names.includes(branch),
     branches: names, changes: files, trees: parseTrees(worktrees),
   }
+}
+
+// Ask for the exact head ref, not unrelated PRs from forks with the same
+// branch name. One query also gets the default base for the create link.
+const pullQuery = `query($owner: String!, $name: String!, $ref: String!) {
+  repository(owner: $owner, name: $name) {
+    url
+    defaultBranchRef { name }
+    ref(qualifiedName: $ref) {
+      associatedPullRequests(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) {
+        nodes { number title url state isDraft }
+      }
+    }
+  }
+}`
+
+function isPullRequestUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false
+  const path = /^https:\/\/github\.com\/[\w-]+\/(?!\.{1,2}\/)[\w.-]+\/(.+)$/.exec(url)?.[1]
+  return !!path && (/^pull\/[1-9]\d*$/.test(path) || path === 'compare' ||
+    /^compare\/[\w.!~*'()%-]+\.\.\.[\w.!~*'()%-]+\?expand=1$/.test(path))
+}
+
+// Keep network calls off the local status/diff path. Let gh resolve the
+// checkout and authenticate without passing credentials through the UI.
+export async function pullRequest({ root, branch }: Pick<Repository, 'root' | 'branch'>): Promise<PullRequestAction | null> {
+  try {
+    const { stdout } = await run('gh', [
+      'api', 'graphql', '--hostname', 'github.com', '-F', 'owner={owner}', '-F', 'name={repo}',
+      '-f', `ref=refs/heads/${branch}`, '-f', `query=${pullQuery}`,
+    ], {
+      cwd: root, timeout: 8000, maxBuffer: 64 * 1024,
+      env: { ...process.env, GH_REPO: undefined, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
+    })
+    const { data, errors } = JSON.parse(stdout)
+    if (errors?.length) return null
+    const repo = data.repository
+    const prs = repo.ref === null ? [] : repo.ref.associatedPullRequests.nodes
+    const pr = prs.find((p: { state: string }) => p.state === 'OPEN') ?? prs[0]
+    if (pr) {
+      const { number, title, url, state, isDraft } = pr
+      if (typeof title !== 'string' || !Number.isSafeInteger(number) ||
+          !isPullRequestUrl(url) || !url.endsWith(`/pull/${number}`)) return null
+      const status = state === 'OPEN' ? (isDraft ? 'Draft' : 'Open') :
+        state === 'MERGED' ? 'Merged' : state === 'CLOSED' ? 'Closed' : null
+      return status ? { number, title, url, status } : null
+    }
+    const base = repo.defaultBranchRef?.name
+    if (!base) return null
+    // GitHub can't compare a branch to itself or to a local-only ref. In
+    // either case open its branch picker instead of a broken comparison.
+    const pushed = repo.ref !== null
+    const compare = pushed && base !== branch ? `/${encodeURIComponent(base)}...${encodeURIComponent(branch)}?expand=1` : ''
+    const url = `${repo.url}/compare${compare}`
+    return isPullRequestUrl(url) ? { status: 'Create', base, pushed, url } : null
+  } catch {
+    // Missing CLI, non-GitHub checkout, or failed lookup is not proof of no PR.
+    return null
+  }
+}
+
+export async function openPullRequest(url: string) {
+  // Never navigate the privileged webview or pass arbitrary URLs to macOS.
+  if (!isPullRequestUrl(url)) throw new Error('Invalid GitHub pull request link')
+  await run('/usr/bin/open', [url], { timeout: 5000 })
 }
 
 // Validate the folder and pin HEAD before waiting for the model to suggest a title.

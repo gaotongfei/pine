@@ -18,6 +18,7 @@ async function main() {
     history: ({ id, version }) => sessions.history(id, version),
     prompt: input => sessions.prompt(input, (event: Update) => send(event)),
     stop: sessions.stop, git: git.repository, patch: git.patch,
+    pullRequest: git.pullRequest, openPullRequest: git.openPullRequest,
     manage: input => git.manage(input, sessions.runningFolders),
   }
 

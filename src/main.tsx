@@ -8,7 +8,7 @@ import { isProjectChat, type Repository } from '../shared/protocol'
 import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
-import { GitPanel } from './GitPanel'
+import { GitPanel, PullRequestLink } from './GitPanel'
 import { Origin, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
 import { isDraft, nameOf, reason, usePine, type Workspace } from './usePine'
@@ -122,6 +122,7 @@ function App() {
             else setDialog('running')
           }}><LoaderCircle className="spin"/>{running.length} running</button>}
           {repo && <>
+            {repo.branches.includes(repo.branch) && <PullRequestLink key={`${repo.root}:${repo.branch}`} repo={repo} onError={setError}/>}
             <button className={'pick ' + (panel === 'git' ? 'selected' : '')}
               title="Branches and worktrees" onClick={() => togglePanel('git')}><GitBranch/><span className="truncate">{repo.branch}</span></button>
             <button className={'icon changes ' + (panel === 'changes' ? 'selected' : '')}
