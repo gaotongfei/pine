@@ -9,7 +9,7 @@ import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
 import { GitPanel } from './GitPanel'
-import { Origin, SearchDialog, Settings, Sidebar, WorktreeTag } from './Sidebar'
+import { Origin, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
 import { isDraft, nameOf, reason, usePine, type Workspace } from './usePine'
 import './styles.css'
@@ -17,17 +17,16 @@ import './styles.css'
 function App() {
   const [pinned, setPinned] = useState<string[]>(() => JSON.parse(localStorage.projects || '[]'))
   const pine = usePine(pinned)
-  const { task, tasks, openTask, newTask, setError, projectOf } = pine
+  const { task, sessions, openTask, newTask, setError, projectOf } = pine
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
-  const [dialog, setDialog] = useState<'settings' | 'search' | 'running'>()
+  const [dialog, setDialog] = useState<DialogName>()
   const [panel, showPanel] = useState<'changes' | 'git'>()
   const [git, setGit] = useState<{ cwd: string; repo: Repository | null }>()
   const repo = git?.cwd === cwd ? git.repo : undefined
   const [revision, setRevision] = useState(0)
-  const ordered = Object.values(tasks).sort((a, b) => b.updated - a.updated)
-  const running = ordered.filter(t => t.running)
-  const folders = [...new Set([...pinned, ...ordered.flatMap(t => t.cwd ? [t.cwd] : [])].map(projectOf))]
+  const running = sessions.filter(t => t.running)
+  const folders = [...new Set([...pinned, ...sessions.flatMap(t => t.cwd ? [t.cwd] : [])].map(projectOf))]
   const inFolder = running.filter(t => t.cwd === cwd).length
   const refresh = () => setRevision(r => r + 1)
 
@@ -103,8 +102,8 @@ function App() {
   })
 
   return <div className={'shell' + (sidebar ? '' : ' no-sidebar')}>
-    {sidebar && <Sidebar {...{ pine, folders, ordered }} pick={() => pick()} collapse={() => showSidebar(false)}
-      search={() => setDialog('search')} settings={() => setDialog('settings')}/>}
+    {sidebar && <Sidebar {...{ pine, folders }} pick={() => pick()} collapse={() => showSidebar(false)}
+      showDialog={setDialog}/>}
     <main>
       <header data-tauri-drag-region>
         {!sidebar && <button className="icon" title="Show sidebar (⌘B)" onClick={() => showSidebar(true)}><PanelLeft/></button>}
@@ -151,8 +150,7 @@ function App() {
       </div>
     </main>
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}
-    {(dialog === 'search' || dialog === 'running') && <SearchDialog {...{ ordered, folders, pine }}
-      initial={dialog === 'running' ? 'is:running' : ''} close={() => setDialog(undefined)}/>}
+    {dialog && dialog !== 'settings' && <SearchDialog {...{ folders, pine }} mode={dialog} close={() => setDialog(undefined)}/>}
   </div>
 }
 
