@@ -93,7 +93,7 @@ writeFileSync(join(dir, 'settings.json'), JSON.stringify({
 }))
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
-const { prompt, history, list, stop, catalog, runningFolders } = await import('../bridge-dist/bridge/sessions.js')
+const { prompt, history, list, search, stop, catalog, runningFolders } = await import('../bridge-dist/bridge/sessions.js')
 const { projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
   const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
@@ -301,6 +301,59 @@ test('an external Pi reply appears after the last tool result without reindexing
   assert.deepEqual(fresh.lines.map(line => line.role), ['user', 'tool', 'assistant'])
   assert.equal(fresh.lines.at(-1).text, 'Final answer')
   assert.equal(history(id, fresh.version), null)
+})
+
+test('search finds unopened prompts and replies on the visible branch, not tools or hidden text', async () => {
+  const cli = pi.SessionManager.create(project)
+  const id = cli.getSessionId()
+  const timestamp = Date.now()
+  const first = cli.appendMessage({ role: 'user', content: 'Initial question', timestamp })
+  cli.appendMessage({ role: 'user', content: 'ignored-search-branch', timestamp })
+  cli.branch(first)
+  cli.appendMessage({ role: 'user', content: [{ type: 'image', mimeType: 'image/png', data: 'ignored-search-pixels' }], timestamp })
+  cli.appendMessage({ role: 'assistant', content: [
+    { type: 'thinking', thinking: 'ignored-search-thought' },
+    { type: 'toolCall', id: 'call_2', name: 'read', arguments: { path: 'ignored-search-path' } },
+  ], stopReason: 'toolUse', timestamp })
+  cli.appendMessage({ role: 'toolResult', toolCallId: 'call_2', toolName: 'read',
+    content: [{ type: 'text', text: 'ignored-search-output' }], timestamp })
+  cli.appendMessage({ role: 'user', content: [{ type: 'text', text: 'Look up [Pine.*] in the' },
+    { type: 'text', text: 'release files' }], timestamp })
+  cli.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Found [Pine.*] here.' }], stopReason: 'stop', timestamp })
+  cli.appendSessionInfo('An unrelated title')
+  const thread = (await list()).find(t => t.id === id)
+  assert.equal(thread.title, 'An unrelated title')
+  assert.doesNotMatch(JSON.stringify(thread), /release files|Found|ignored-search/)
+  const count = requests.length
+  const [promptHits, replyHits, hidden] = await Promise.all([
+    search('  THE  release files '), search('[pine.*]'), search('ignored-search-'),
+  ])
+  assert.deepEqual(promptHits, [{ id, role: 'user', message: 2, before: 'Look up [Pine.*] in ', match: 'the release files', after: '' }])
+  assert.deepEqual(replyHits, [{ id, role: 'assistant', message: 3, before: 'Found ', match: '[Pine.*]', after: ' here.' }])
+  assert.deepEqual(hidden, [])
+  assert.deepEqual(await search('release files Found'), [])
+  assert.deepEqual(await search('  '), [])
+  assert.equal(requests.length, count)
+})
+
+test('search refreshes changed sessions and bounds snippets without a history refresh', async () => {
+  const cli = pi.SessionManager.create(project)
+  cli.appendMessage({ role: 'user', content: 'What changed?', timestamp: Date.now() })
+  await list()
+  assert.deepEqual(await search('搜寻标记'), [])
+  cli.appendMessage({ role: 'assistant', stopReason: 'stop', timestamp: Date.now(), content: [
+    { type: 'text', text: 'x'.repeat(4000) + '搜寻标记' + 'y'.repeat(4000) },
+  ] })
+  const [hit] = await search('搜寻标记')
+  assert.equal(hit.id, cli.getSessionId())
+  assert.equal(hit.match, '搜寻标记')
+  assert.ok(hit.before.startsWith('…') && hit.after.endsWith('…'))
+  assert.ok(JSON.stringify(hit).length < 300)
+  rmSync(cli.getSessionFile())
+  assert.deepEqual(await search('搜寻标记'), [])
+  const chat = input(null, 'New Pine search marker')
+  await prompt(chat, () => {})
+  assert.equal((await search('pine search marker'))[0].id, chat.id)
 })
 
 test('steering is the default and takes priority over queued follow-ups after a tool call', { timeout: 12000 }, async t => {

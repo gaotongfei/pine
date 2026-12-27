@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle, Terminal } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { Line } from '../shared/protocol'
+import type { Line, MessageHit } from '../shared/protocol'
 import type { Task } from './usePine'
 import { CopyText, Diff, PineMark } from './common'
 
@@ -76,13 +76,50 @@ const Messages = memo(function Messages({ lines, running }: { lines: Line[]; run
     : <Message key={i} line={group}/>)
 })
 
+function revealMessage(body: HTMLElement, message: HTMLElement, match: string) {
+  // Center the text itself even in a long code block. Markdown can split a
+  // phrase across elements, in which case fall back to the matching message.
+  const nodes = document.createTreeWalker(message, NodeFilter.SHOW_TEXT)
+  let range: Range | undefined
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    const start = node.textContent!.indexOf(match)
+    if (start < 0) continue
+    range = new Range()
+    range.setStart(node, start)
+    range.setEnd(node, start + match.length)
+    break
+  }
+  if (range) body.scrollTop += range.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2
+  else message.scrollIntoView({ block: 'center' })
+  if (range && CSS.highlights && typeof Highlight !== 'undefined') {
+    const highlight = new Highlight(range)
+    CSS.highlights.set('search-hit', highlight)
+    window.setTimeout(() => {
+      if (CSS.highlights.get('search-hit') === highlight) CSS.highlights.delete('search-hit')
+    }, 3000)
+  } else {
+    message.animate([{ backgroundColor: '#90e1bb33' }, { backgroundColor: 'transparent' }], 1800)
+  }
+}
+
 export function Transcript({ task }: { task: Task }) {
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const revealed = useRef<MessageHit>(undefined)
   useLayoutEffect(() => {
     const body = scroll.current!
+    const hit = task.searchHit
+    if (hit && hit !== revealed.current && task.lines) {
+      const message = body.querySelectorAll<HTMLElement>('.conversation > :is(.user-message, .answer)')[hit.message]
+      if (message) {
+        revealed.current = hit
+        revealMessage(body, message, hit.match)
+        follow.current = body.scrollHeight - body.scrollTop - body.clientHeight < 80
+        return
+      }
+    }
     if (follow.current) body.scrollTop = body.scrollHeight
-  }, [task.lines, task.partial, task.running, task.queue])
+  }, [task.lines, task.partial, task.running, task.queue, task.searchHit])
   return <div className="transcript" ref={scroll} onScroll={e => {
     const node = e.currentTarget
     follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80

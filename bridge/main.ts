@@ -15,6 +15,7 @@ async function main() {
   const git = await import('./git.js')
   const handlers: { [K in keyof API]: (input: API[K][0]) => API[K][1] | Promise<API[K][1]> } = {
     list: sessions.list, catalog: sessions.catalog, projects: git.projects,
+    search: sessions.search,
     history: ({ id, version }) => sessions.history(id, version),
     prompt: input => sessions.prompt(input, (event: Update) => send(event)),
     stop: sessions.stop, git: git.repository, patch: git.patch,

@@ -3,7 +3,9 @@ import {
   Bell, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
   LoaderCircle, MessageCircle, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen,
 } from 'lucide-react'
-import { allowNotifications } from './bridge'
+import type { MessageHit } from '../shared/protocol'
+import { searchTerms, termPattern } from '../shared/search'
+import { allowNotifications, request } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
 import { isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
@@ -112,53 +114,110 @@ export function Sidebar({ pine, folders, ordered, pick, collapse, settings, sear
   </aside>
 }
 
+function useMessageSearch(query: string) {
+  const [reply, setReply] = useState<{ query: string; hits?: Map<string, MessageHit> }>()
+  useEffect(() => {
+    if (!query) return
+    let stale = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const hits = await request('search', query)
+        if (!stale) setReply({ query, hits: new Map(hits.map(hit => [hit.id, hit])) })
+      } catch {
+        if (!stale) setReply({ query })
+      }
+    }, 150)
+    return () => { stale = true; window.clearTimeout(timer) }
+  }, [query])
+  return reply?.query === query ? reply : undefined
+}
+
+const resultKey = (entry: Task | string) => typeof entry === 'string' ? entry : entry.id
+
 export function SearchDialog({ ordered, folders, pine, close, initial = '' }: {
   ordered: Task[]; folders: string[]; pine: Pine; close: () => void; initial?: string
 }) {
   const [query, set] = useState(initial)
-  const [index, select] = useState(0)
+  const [selected, select] = useState<string>()
   const activeRow = useRef<HTMLButtonElement>(null)
   const q = query.trim().toLowerCase()
-  const sessions = ordered.filter(t => {
-    if (q === 'is:running') return !!t.running
-    return (!isDraft(t) || t.draft) && [t.title, t.draft, t.cwd, t.cwd && pine.projectOf(t.cwd), t.pine ? 'pine' : 'pi'].join(' ').toLowerCase().includes(q)
+  const running = q === 'is:running'
+  const reply = useMessageSearch(running || pine.loading ? '' : q)
+  const searching = !!q && !running && !reply
+  const terms = searchTerms(q)
+  const keywords = terms.length > 1 ? termPattern(terms) : undefined
+  function matches(value?: string | null) {
+    const text = value?.toLowerCase()
+    return text !== undefined && (!q || (terms.length > 0 && terms.every(term => text.includes(term))))
+  }
+  const titles: Task[] = [], paths: Task[] = []
+  const messages = new Map<string, Task>()
+  for (const t of ordered) {
+    if (running) {
+      if (t.running) titles.push(t)
+    } else if (!isDraft(t) || t.draft) {
+      if (matches(t.title) || matches(t.draft)) titles.push(t)
+      else if (reply?.hits?.has(t.id)) messages.set(t.id, t)
+      else if ([t.cwd, t.cwd && pine.projectOf(t.cwd), t.pine ? 'pine' : 'pi'].some(matches)) paths.push(t)
+    }
+  }
+  // The bridge returns message hits in relevance order, not sidebar order.
+  const ranked: Task[] = []
+  reply?.hits?.forEach((_, id) => {
+    const task = messages.get(id)
+    if (task) ranked.push(task)
   })
-  const projects = folders.filter(f => f.toLowerCase().includes(q))
-  const entries = [...sessions, ...projects]
+  const projects = running ? [] : folders.filter(matches)
+  const entries = [...titles, ...ranked, ...paths, ...projects]
+  // Keep keyboard selection on the same row when message hits arrive.
+  const index = Math.max(0, entries.findIndex(entry => resultKey(entry) === selected))
   function choose(entry: Task | string) {
     if (typeof entry === 'string') pine.newTask(entry)
-    else pine.openTask(entry)
+    else pine.openTask(entry, reply?.hits?.get(entry.id))
     close()
   }
-  useEffect(() => { activeRow.current?.scrollIntoView({ block: 'nearest' }) }, [index])
+  useEffect(() => { activeRow.current?.scrollIntoView({ block: 'nearest' }) }, [index, q, reply])
   return <Dialog label="Search" close={close}>
     <div className="search-input">
-      <Search/><input autoFocus placeholder="Search tasks, chats, or project paths…" value={query}
-        onChange={e => { set(e.target.value); select(0) }}
+      <Search/><input autoFocus placeholder="Search messages, titles, or project paths…" value={query}
+        onChange={e => { set(e.target.value); select(undefined) }}
         onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
-            select(Math.max(0, Math.min(entries.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1))))
+            const next = Math.max(0, Math.min(entries.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1)))
+            if (entries[next]) select(resultKey(entries[next]))
           }
           if (e.key === 'Enter' && entries[index]) choose(entries[index])
         }}/>
       <Shortcut>esc</Shortcut>
     </div>
     <div className="search-results">
-      <div className="overline">{q ? entries.length + ' results' : 'Recent sessions'}</div>
+      <div className="overline" role="status">{searching ? 'Searching messages…' : !q ? 'Recent sessions' :
+        entries.length + (entries.length === 1 ? ' result' : ' results')}</div>
       {entries.map((item, i) => {
         const folder = typeof item === 'string'
-        return <button key={folder ? item : item.id} className={'nav ' + (index === i ? 'active' : '')}
+        const hit = !folder && reply?.hits?.get(item.id)
+        return <button key={resultKey(item)} className={'nav ' + (index === i ? 'active' : '')}
           ref={index === i ? activeRow : undefined} onClick={() => choose(item)}>
-          {folder ? <Folder/> : <TaskIcon t={item}/>}
-          <span className="truncate">{folder ? 'New task in ' + nameOf(item) : item.title}</span>
-          {!folder && <><WorktreeTag path={pine.worktreeOf(item)}/><Origin task={item}/></>}
-          <small className="truncate">{folder ? item : item.cwd ? nameOf(pine.projectOf(item.cwd)) : 'Chat'}</small>
+          <span className="row">
+            {folder ? <Folder/> : <TaskIcon t={item}/>}
+            <span className="truncate">{folder ? 'New task in ' + nameOf(item) : item.title}</span>
+            {!folder && <><WorktreeTag path={pine.worktreeOf(item)}/><Origin task={item}/></>}
+            <small className="truncate">{folder ? item : item.cwd ? nameOf(pine.projectOf(item.cwd)) : 'Chat'}</small>
+          </span>
+          {hit && <span className="search-preview truncate">
+            {hit.role === 'user' ? 'You' : 'Pi'} · {hit.before}<mark>{hit.match}</mark>
+            {keywords ? hit.after.split(keywords).map((part, j) => j % 2 ? <mark key={j}>{part}</mark> : part) : hit.after}
+          </span>}
         </button>
       })}
-      {!entries.length && <p className="hint">No matching sessions or projects.</p>}
+      {reply && !reply.hits ? <p className="hint danger">Couldn’t search messages. Titles and projects are still available.</p> :
+        !searching && !entries.length && <p className="hint">No matching messages, sessions, or projects.</p>}
     </div>
-    <div className="dialog-foot"><Shortcut>↑ ↓</Shortcut> Navigate <Shortcut>↵</Shortcut> Open</div>
+    <div className="dialog-foot"><Shortcut>↑ ↓</Shortcut> Navigate <Shortcut>↵</Shortcut> Open
+      <span className="push">Use "quotes" for an exact phrase</span>
+    </div>
   </Dialog>
 }
 

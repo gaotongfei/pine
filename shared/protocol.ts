@@ -11,6 +11,15 @@ export interface Thread {
   pine: boolean
 }
 
+export interface MessageHit {
+  id: string
+  message: number // Position among user and assistant messages, ignoring tools and notes.
+  role: 'user' | 'assistant'
+  before: string
+  match: string
+  after: string
+}
+
 export interface Model {
   key: string
   name: string
@@ -95,6 +104,7 @@ export interface GitAction {
 export interface API {
   catalog: [null, Catalog]
   list: [null, Thread[]]
+  search: [string, MessageHit[]]
   projects: [string[], Record<string, Project>]
   history: [{ id: string; version?: string }, History | null]
   // Additional sends acknowledge with null. Only the original request completes the run.

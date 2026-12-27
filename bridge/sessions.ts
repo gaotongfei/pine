@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fork } from 'node:child_process'
+import { Worker } from 'node:worker_threads'
 import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
-import { isAsk, type Catalog, type Folder, type History, type Line, type Prompt, type Thread, type Update } from '../shared/protocol.js'
+import { isAsk, type Catalog, type Folder, type History, type Line, type MessageHit, type Prompt, type Thread, type Update } from '../shared/protocol.js'
+import { conversationLine, fileVersion } from './session-file.js'
 import { createTaskWorktree } from './git.js'
 import { ai, pi } from './sdk.js'
 
@@ -11,6 +13,8 @@ const chatDir = join(process.cwd(), 'chats')
 const globalSettings = () => pi.SettingsManager.create(chatDir, agentDir, { projectTrusted: false })
 const customDir = () => process.env.PI_CODING_AGENT_SESSION_DIR || globalSettings().getSessionDir()
 const stored = new Map<string, { path: string; cwd: string | null }>()
+// An open session may outlive its library. Only index the current listing and new runs.
+const searchFiles = new Map<string, string>()
 interface Run {
   cwd: string | null
   stopped: boolean
@@ -42,6 +46,7 @@ export async function catalog(): Promise<Catalog> {
 }
 
 export async function list(): Promise<Thread[]> {
+  const previous = [...searchFiles.keys()]
   const entries = await new Promise<(Thread & { path: string })[]>((resolve, reject) => {
     const worker = fork(new URL('./index-worker.js', import.meta.url), [customDir() ?? ''], {
       execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -50,10 +55,54 @@ export async function list(): Promise<Thread[]> {
     worker.once('error', reject)
     worker.once('exit', () => reject(new Error('Session indexing stopped before returning results.')))
   })
+  // Don't drop sessions that started while listAll was running.
+  for (const id of previous) if (!runs.has(id)) searchFiles.delete(id)
   return entries.map(({ path, ...thread }) => {
     stored.set(thread.id, { path, cwd: thread.cwd })
+    searchFiles.set(thread.id, path)
     return thread
   })
+}
+
+// Search is lazy and separate from both the webview and the agent event loop.
+// The worker processes one request at a time, so replies arrive in FIFO order.
+let searcher: ReturnType<typeof startSearch> | undefined
+function startSearch() {
+  const worker = new Worker(new URL('./search-worker.js', import.meta.url), { execArgv: [] })
+  const pending: { resolve: (hits: MessageHit[]) => void; reject: (error: Error) => void }[] = []
+  let idle: NodeJS.Timeout
+  function close(error = new Error('Conversation search stopped.')) {
+    clearTimeout(idle)
+    if (searcher === dispatch) searcher = undefined
+    for (const request of pending.splice(0)) request.reject(error)
+  }
+  worker.on('error', close)
+  worker.on('exit', () => close())
+  worker.on('message', (hits: MessageHit[]) => {
+    pending.shift()!.resolve(hits)
+    if (pending.length) return
+    worker.unref()
+    idle = setTimeout(() => {
+      close()
+      void worker.terminate()
+    }, 60_000).unref()
+  })
+  function dispatch(query: string) {
+    return new Promise<MessageHit[]>((resolve, reject) => {
+      clearTimeout(idle)
+      worker.ref()
+      worker.postMessage({ query, files: searchFiles })
+      pending.push({ resolve, reject })
+    })
+  }
+  return dispatch
+}
+
+export async function search(query: string) {
+  const q = query.trim().replace(/\s+/g, ' ')
+  if (!q) return []
+  searcher ??= startSearch()
+  return searcher(q)
 }
 
 function open(id: string) {
@@ -68,16 +117,14 @@ type Message = AgentSession['messages'][number]
 const clip = (s: string) => s.length > 60_000 ? s.slice(0, 60_000) + '\n… truncated' : s
 
 function toLines(message: Message): Line[] {
-  if (message.role === 'user') {
-    if (typeof message.content === 'string') return [{ role: 'user', text: message.content }]
-    const text = message.content.filter(c => c.type === 'text').map(c => c.text).join('\n')
+  const line = conversationLine(message)
+  if (message.role === 'user' && line) {
+    if (typeof message.content === 'string') return [line]
     const images = message.content.filter(c => c.type === 'image').map(c => 'data:' + c.mimeType + ';base64,' + c.data)
-    return [{ role: 'user', text, images }]
+    return [{ ...line, images }]
   }
   if (message.role === 'assistant') {
-    const lines: Line[] = []
-    const text = message.content.filter(c => c.type === 'text').map(c => c.text).join('')
-    if (text) lines.push({ role: 'assistant', text })
+    const lines: Line[] = line ? [line] : []
     for (const call of message.content) {
       if (call.type === 'toolCall') {
         lines.push({ role: 'tool', callId: call.id, name: call.name, args: clip(JSON.stringify(call.arguments, null, 2)) })
@@ -101,11 +148,6 @@ function toLines(message: Message): Line[] {
     output: clip(message.output), failed: !!message.exitCode,
   }]
   return []
-}
-
-function fileVersion(path: string) {
-  const stat = statSync(path, { bigint: true })
-  return [stat.ino, stat.size, stat.mtimeNs].join(':')
 }
 
 export function history(id: string, version?: string): History | null {
@@ -339,6 +381,7 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
     if (!cwd || !statSync(cwd).isDirectory()) throw new Error('The project folder is missing.')
     const info = managerFor(id, run.cwd)
     run.manager = info.manager
+    searchFiles.set(id, run.manager.getSessionFile()!)
     created = info.created
     runtime = await pi.ModelRuntime.create()
     const sep = input.model.indexOf('/')

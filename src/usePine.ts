@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Attachment, Catalog, Folder, Line, Project, SendMode, Thread, Update } from '../shared/protocol'
+import type { Attachment, Catalog, Folder, Line, MessageHit, Project, SendMode, Thread, Update } from '../shared/protocol'
 import { connect, notify, request } from './bridge'
 
 export type Workspace = 'worktree' | 'ask' | 'local'
@@ -8,6 +8,7 @@ export interface Task extends Thread {
   workspace?: Workspace // Explicit draft choice; otherwise use the project's default.
   creatingWorktree?: boolean
   lines?: Line[]
+  searchHit?: MessageHit
   version?: string
   model?: string
   level?: string
@@ -175,9 +176,9 @@ export function usePine(pinned: string[]) {
     setError('')
   }
 
-  function openTask(t: Task) {
+  function openTask(t: Task, searchHit?: MessageHit) {
     select(t.id)
-    patch(t.id, { unread: false, loading: !t.lines, error: t.lines ? t.error : undefined })
+    patch(t.id, { searchHit, unread: false, loading: !t.lines, error: t.lines ? t.error : undefined })
     if (t.id === active) checkHistory(v => v + 1)
   }
 
