@@ -19,3 +19,5 @@ export const pi: typeof import('@earendil-works/pi-coding-agent') =
   await import(pathToFileURL(join(root, 'pi-coding-agent/dist/index.js')).href)
 export const ai: typeof import('@earendil-works/pi-ai/models') =
   await import(pathToFileURL(join(root, 'pi-ai/dist/models.js')).href)
+export const mcp: typeof import('@earendil-works/pi-mcp') =
+  await import(pathToFileURL(join(root, 'pi-mcp/dist/index.js')).href)

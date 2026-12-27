@@ -48,6 +48,12 @@ const server = createServer(async (req, res) => {
     const choices = [{ index: 0, delta, finish_reason }]
     res.write('data: ' + JSON.stringify({ id: 'test', model: 'tiny', choices }) + '\n\n')
   }
+  function call(name, args) {
+    send({ role: 'assistant', tool_calls: [{
+      index: 0, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) },
+    }] })
+    send({}, 'tool_calls')
+  }
   if (naming) {
     if (text === 'slow title') await releaseTitle.promise
     if (text === 'stop before checkout') {
@@ -57,22 +63,18 @@ const server = createServer(async (req, res) => {
     send({ role: 'assistant', content: '  “' })
     send({ content: text.startsWith('write: ') ? 'Update   answer.txt / output!”  ' : 'First   request summary”  ' })
     send({}, 'stop')
+  } else if (last.role === 'user' && text === 'look up docs') {
+    call('web_search', { query: 'public docs' })
+  } else if (last.role === 'tool' && last.tool_call_id === 'call_web_search') {
+    call('web_fetch', { url: 'https://docs.example.com/guide#section' })
   } else if (last.role === 'user' && text?.startsWith('write: ')) {
-    send({ role: 'assistant', tool_calls: [{
-      index: 0, id: 'call_write', type: 'function',
-      function: { name: 'write', arguments: JSON.stringify({ path: 'answer.txt', content: text.slice(7) }) },
-    }] })
-    send({}, 'tool_calls')
+    call('write', { path: 'answer.txt', content: text.slice(7) })
   } else if (last.role === 'user' && (text === 'please read' || text === 'pause then read')) {
     if (text === 'pause then read') {
       send({ role: 'assistant', content: 'Reading…' })
       await resumeRead.promise
     }
-    send({ role: 'assistant', tool_calls: [{
-      index: 0, id: 'call_read', type: 'function',
-      function: { name: 'read', arguments: '{"path":"answer.txt"}' },
-    }] })
-    send({}, 'tool_calls')
+    call('read', { path: 'answer.txt' })
   } else {
     send({ role: 'assistant', content: 'Hello ' })
     if (text === 'wait for stop') return
@@ -106,7 +108,11 @@ function input(cwd, text) {
   return { id, cwd, model: 'pine-test/tiny', level: 'off', text, attachments: [] }
 }
 
-test('standalone sessions stream, accept explicit attachments, and never receive tools or context files', { timeout: 12000 }, async () => {
+const activeTools = () => requests.at(-1).tools.map(t => t.function.name).sort()
+const web = ['web_fetch', 'web_search']
+const coding = ['bash', 'edit', 'read', 'write']
+
+test('standalone chats stream, accept attachments, and receive only web tools and no context files', { timeout: 12000 }, async () => {
   const models = await catalog()
   assert.equal(models.defaultModel, 'pine-test/tiny')
   const message = input(null, 'summarize')
@@ -125,7 +131,7 @@ test('standalone sessions stream, accept explicit attachments, and never receive
   assert.match(JSON.stringify(naming.messages.at(-1)), /summarize.*note\.txt/)
   assert.doesNotMatch(JSON.stringify(naming.messages), /context-marker|user-provided-note/)
   assert.ok(events.some(e => e.type === 'delta' && e.text.includes('Hello')))
-  assert.equal(requests.at(-1).tools?.length ?? 0, 0)
+  assert.deepEqual(activeTools(), web)
   const transcript = JSON.stringify(requests.at(-1).messages)
   assert.match(transcript, /user-provided-note/)
   assert.doesNotMatch(transcript, /context-marker/)
@@ -141,6 +147,63 @@ test('standalone sessions stream, accept explicit attachments, and never receive
   assert.equal(titleRequests.length, 1)
   assert.equal(history(saved.id).lines.filter(l => l.role === 'user').length, 2)
   await assert.rejects(prompt({ ...message, cwd: project }, () => {}), /folder/)
+})
+
+test('standalone and project chats search and read public pages without sending the session to Exa', async t => {
+  const original = globalThis.fetch
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return original(url, init)
+    assert.equal(String(url), 'https://mcp.exa.ai/mcp')
+    assert.equal(init.redirect, 'error')
+    assert.equal(new Headers(init.headers).has('authorization'), false)
+    assert.doesNotMatch(init.body, /context-marker|project-file-marker|look up docs|pine-sdk-/)
+    const { id, method, params } = JSON.parse(init.body)
+    if (method === 'notifications/initialized') return new Response(null, { status: 202 })
+    if (method === 'initialize') return Response.json({ jsonrpc: '2.0', id, result: {
+      protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'test', version: '1' },
+    } })
+    assert.equal(method, 'tools/call')
+    calls.push(params)
+    const text = params.name === 'web_search_exa' ? 'URL: https://docs.example.com/guide' : 'Fetched page text'
+    return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } })
+  })
+  for (const message of [input(null, 'look up docs'), { ...input(project, 'look up docs'), id: 'pine-ask-' + randomUUID() }]) {
+    calls.length = 0
+    await prompt(message, () => {})
+    assert.deepEqual(calls.map(c => c.name), ['web_search_exa', 'web_fetch_exa'])
+    assert.equal(calls[0].arguments.query, 'public docs')
+    assert.deepEqual(calls[1].arguments.urls, ['https://docs.example.com/guide'])
+    const steps = history(message.id).lines.filter(l => l.role === 'tool')
+    assert.deepEqual(steps.map(l => l.output), ['URL: https://docs.example.com/guide', 'Fetched page text'])
+    assert.match(JSON.stringify(requests.at(-1).messages), /Fetched page text/)
+  }
+})
+
+test('web_fetch rejects local and credentialed links before contacting Exa', async t => {
+  const { webTools } = await import('../bridge-dist/bridge/web.js')
+  const page = webTools.find(tool => tool.name === 'web_fetch')
+  const send = t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected network request') })
+  for (const url of ['file:///etc/hosts', 'http://localhost', 'http://127.1', 'https://[::1]', 'https://test:secret@example.com']) {
+    await assert.rejects(async () => page.execute('read', { url }), /public HTTP/)
+  }
+  assert.equal(send.mock.callCount(), 0)
+})
+
+test('stopping a chat cancels an in-flight web lookup', { timeout: 5000 }, async t => {
+  const original = globalThis.fetch
+  const started = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return original(url, init)
+    started.resolve(init.signal)
+    return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)))
+  })
+  const message = input(null, 'look up docs')
+  const running = prompt(message, () => {})
+  const signal = await started.promise
+  await stop(message.id)
+  assert.equal(signal.aborted, true)
+  assert.equal((await running).stopped, true)
 })
 
 test('a slow project title does not block replies or lose a follow-up', { timeout: 12000 }, async () => {
@@ -184,7 +247,7 @@ test('project sessions use their own working folder and record tool calls', asyn
   const message = input(project, 'please read')
   const events = []
   await prompt(message, e => events.push(e))
-  assert.ok(requests.at(-1).tools.some(tool => tool.function.name === 'read'))
+  assert.deepEqual(activeTools(), coding)
   assert.match(JSON.stringify(requests.at(-1).messages), /project-context-marker/)
   assert.match(JSON.stringify(requests.at(-1).messages), /project-file-marker/)
   assert.ok(events.some(e => e.type === 'line' && e.line.role === 'tool' && e.line.output))
@@ -227,6 +290,7 @@ test('parallel tasks reuse their AI titles for unique worktrees and resume in th
     return tree
   }
   const [a, b] = await Promise.all([edit('one'), edit('two')])
+  assert.deepEqual(activeTools(), coding)
   assert.notEqual(a.cwd, b.cwd)
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
   const repo = await repository(cwd)
@@ -279,15 +343,16 @@ test('stopping during naming leaves no worktree or session and allows retry', { 
   assert.equal((await repository(cwd)).trees.length, 2)
 })
 
-test('Ask reads uncommitted files without a worktree or editing tools, including after reload', async () => {
+test('project Chat keeps web and read-only file tools on existing Ask IDs, including after reload', async () => {
   const { cwd, folder } = gitProject()
   const message = { ...input(folder, 'please read'), id: 'pine-ask-' + randomUUID() }
   await prompt(message, () => {})
   assert.match(JSON.stringify(requests.at(-1).messages), /local changes/)
-  assert.deepEqual(requests.at(-1).tools.map(t => t.function.name).sort(), ['find', 'grep', 'ls', 'read'])
+  assert.deepEqual(activeTools(), ['find', 'grep', 'ls', 'read', ...web])
   assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /context-marker/)
   assert.equal((await list()).find(t => t.id === message.id).cwd, folder)
   await prompt({ ...message, text: 'write: forbidden' }, () => {})
+  assert.deepEqual(activeTools(), ['find', 'grep', 'ls', 'read', ...web])
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
   await assert.rejects(prompt({ ...message, newWorktree: true }, () => {}), /new project task/)
   assert.equal((await repository(cwd)).trees.length, 1)
@@ -394,7 +459,7 @@ test('interrupt aborts the live stream and sends immediately in the same chat wi
   assert.deepEqual(lines.filter(l => l.role === 'user').map(l => l.text), ['wait for stop', 'change course', 'later'])
   assert.equal(lines.at(-1).text, 'Hello there!')
   assert.equal(events.filter(e => e.type === 'line' && e.line.role === 'user').length, 3)
-  assert.equal(requests.at(-1).tools?.length ?? 0, 0)
+  assert.deepEqual(activeTools(), web)
 })
 
 test('a send during startup waits for the session instead of starting another one', { timeout: 12000 }, async () => {

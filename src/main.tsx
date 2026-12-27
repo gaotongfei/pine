@@ -4,7 +4,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import {
   ChevronRight, Files, Folder, GitBranch, LoaderCircle, MessageCircle, PanelLeft,
 } from 'lucide-react'
-import { isAsk, type Repository } from '../shared/protocol'
+import { isProjectChat, type Repository } from '../shared/protocol'
 import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
@@ -114,7 +114,7 @@ function App() {
             <WorktreeTag tree={pine.worktreeOf(task)}/><ChevronRight/>
           </> : <MessageCircle/>}
           <strong className="truncate">{task.title}</strong>
-          {isAsk(task.id) && <span className="origin">Ask · read only</span>}
+          {isProjectChat(task.id) && <span className="origin">Chat · read only</span>}
           <Origin task={task}/>
         </div>
         <div className="header-actions">
@@ -141,7 +141,7 @@ function App() {
         <section className={'chat ' + (isDraft(task) ? 'empty' : '')}>
           {isDraft(task) ? <div className="intro">
             <div className="art"><PineMark size={52}/></div>
-            <h1>{cwd ? 'What should we work on?' : 'What can I help with?'}</h1>
+            <h1>{cwd && !isProjectChat(task.id) ? 'What should we work on?' : 'What can I help with?'}</h1>
           </div> : <Transcript key={task.id} task={task}/>}
           <Composer pine={pine} repo={repo} folders={folders} pick={() => pick(true)}/>
         </section>

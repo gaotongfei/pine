@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Attachment, Catalog, Folder, Line, Project, Repository, SendMode, Thread, Update } from '../shared/protocol'
 import { connect, notify, request } from './bridge'
 
-export type Workspace = 'worktree' | 'ask' | 'local'
+export type Workspace = 'worktree' | 'chat' | 'local'
 
 export interface Task extends Thread {
   workspace?: Workspace // Explicit draft choice; otherwise use the project's default.
@@ -27,10 +27,10 @@ export const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
 export const isDraft = (task: Task) => task.updated === 0
 
 function fresh(cwd: Folder, workspace?: Workspace): Task {
-  const prefix = cwd === null ? 'pine-chat-' : workspace === 'ask' ? 'pine-ask-' : 'pine-task-'
+  const prefix = cwd === null ? 'pine-chat-' : workspace === 'chat' ? 'pine-ask-' : 'pine-task-'
   return {
     id: prefix + crypto.randomUUID(), cwd, workspace, updated: 0, pine: true,
-    title: cwd === null ? 'New chat' : 'New task', lines: [],
+    title: cwd === null || workspace === 'chat' ? 'New chat' : 'New task', lines: [],
   }
 }
 
@@ -199,7 +199,7 @@ export function usePine(pinned: string[]) {
   }
 
   function newTask(cwd: Folder, moveDraft = false, workspace?: Workspace) {
-    if (cwd && moveDraft && isDraft(task) && task.workspace === 'ask') workspace ??= 'ask'
+    if (cwd && moveDraft && isDraft(task) && task.workspace === 'chat') workspace ??= 'chat'
     const t = fresh(cwd, workspace)
     if (cwd && !projects[cwd]) void resolveProjects([cwd]).catch(e => setError(reason(e)))
     if (moveDraft && isDraft(task)) {
