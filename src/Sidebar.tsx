@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Archive, ArchiveRestore, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
-  GitFork, LoaderCircle, MessageCircle, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
+  GitFork, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
 } from 'lucide-react'
 import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
@@ -27,6 +27,7 @@ export function WorktreeTag({ tree }: { tree: ReturnType<Pine['worktreeOf']> }) 
 }
 
 function TaskIcon({ t }: { t: Task }) {
+  if (t.question) return <MessageCircleQuestionMark className="mint" aria-label="Waiting for your answer"/>
   if (t.running) return <LoaderCircle className="spin mint"/>
   if (t.error) return <CircleAlert className="danger"/>
   if (t.unread) return <span className="unread"/>
@@ -89,7 +90,7 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
       {pine.loading && !folders.length && <div className="hint"><LoaderCircle className="spin"/>Loading Pi history</div>}
       {visible.map((folder, i) => {
         const children = sessions.filter(t => folderOf(t) === folder)
-        const running = children.some(t => t.running)
+        const running = children.find(t => t.question) ?? children.find(t => t.running)
         const open = expanded[folder] ?? (i === 0 && !task.cwd)
         return <div key={folder} className="folder-group">
           <div className="folder-line">
@@ -99,7 +100,7 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
             }}>
               {open ? <ChevronDown/> : <ChevronRight/>}
               {open ? <FolderOpen/> : <Folder/>}<span className="truncate">{nameOf(folder)}</span>
-              {!open && (running ? <LoaderCircle className="spin mint"/> : children.some(t => t.unread) && <span className="unread"/>)}
+              {!open && (running ? <TaskIcon t={running}/> : children.some(t => t.unread) && <span className="unread"/>)}
             </button>
             <button title={'New task in ' + nameOf(folder)} className="icon plus" onClick={() => newTask(folder)}><Plus/></button>
           </div>
@@ -274,7 +275,7 @@ export function Settings({ pine, close }: { pine: Pine; close: () => void }) {
       <Accounts pine={pine} connect={() => setConnecting(true)}/>
       <PiRuntime pine={pine}/>
       <p>Agent settings and instructions live in <code>~/.pine/agent/</code>.</p>
-      <button className="row notify" role="switch" aria-checked={enabled} onClick={toggle}><Bell/>Notify when background tasks finish
+      <button className="row notify" role="switch" aria-checked={enabled} onClick={toggle}><Bell/>Notify when background tasks finish or need input
         <span className="toggle">{enabled && <Check/>}</span>
       </button>
       <label className="row worktree-choice"><GitFork/>When archiving a session

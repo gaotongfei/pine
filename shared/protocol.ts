@@ -55,9 +55,20 @@ export interface Catalog {
   warning?: string
 }
 
+export const ASK_USER = 'ask_user'
+
+export interface Question {
+  requestId: string
+  text: string
+  options: string[]
+}
+
 export type Line =
   | { role: 'user' | 'assistant' | 'note'; text: string; images?: string[] }
-  | { role: 'tool'; callId: string; name: string; args: string; output?: string; diff?: string; failed?: boolean }
+  | {
+      role: 'tool'; callId: string; name: string; args: string; output?: string; diff?: string; failed?: boolean
+      clarification?: { question: string; answer: string | null }
+    }
 
 export interface History {
   version: string
@@ -91,6 +102,7 @@ export type Update = { id: string } & (
   | { type: 'title'; text: string }
   | { type: 'worktree'; cwd: string; project: Project }
   | { type: 'queue'; steering: string[]; followUp: string[] }
+  | { type: 'question'; question: Question | null }
   | { type: 'line'; line: Line }
 )
 
@@ -138,6 +150,7 @@ export interface API {
   history: [{ id: string; version?: string }, History | null]
   // Additional sends acknowledge with null. Only the original request completes the run.
   prompt: [Prompt, { stopped: boolean; title?: string; version?: string } | null]
+  answer: [{ id: string; requestId: string; text: string | null }, void] // null skips without answering.
   stop: [string, void]
   git: [string, Repository | null]
   pullRequest: [Pick<Repository, 'root' | 'branch'>, PullRequestAction | null]

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUp, Box, Check, ChevronDown, Clock3, CornerUpRight, FileText, Folder, FolderPlus, Gauge, GitFork,
-  MessageCircle, Paperclip, Search, Square, Star, X,
+  MessageCircle, MessageCircleQuestionMark, Paperclip, Search, Square, Star, X,
 } from 'lucide-react'
 import { isProjectChat, type Attachment, type Repository } from '../shared/protocol'
 import { defaultForDraft, readModelDefault, writeModelDefault } from './modelDefault'
@@ -63,6 +63,51 @@ function PendingMessages({ messages, steering }: { messages: string[]; steering?
   </div>
 }
 
+function QuestionCard({ pine, question }: { pine: Pine; question: NonNullable<Pine['task']['question']> }) {
+  const { answer, stop, update, task } = pine
+  const { text, options, draft = '', sending, error } = question
+  const stopping = task.running === 'Stopping'
+  const disabled = sending || stopping
+  const input = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    // WebKit otherwise puts the cursor before a draft restored on task switch.
+    const field = input.current!
+    field.setSelectionRange(field.value.length, field.value.length)
+  }, [])
+
+  function submit() {
+    if (draft.trim() && !disabled) answer(draft)
+  }
+
+  return <div className="composer-wrap">
+    <div className="composer question" role="group" aria-labelledby="question-text">
+      <div className="row question-heading"><MessageCircleQuestionMark/>Question from Pi</div>
+      <div className="question-body">
+        <p id="question-text" aria-live="polite">{text}</p>
+        {!!options.length && <div className="question-options">
+          {options.map(option => <button className="btn" key={option} disabled={disabled}
+            title="Send this answer" onClick={() => answer(option)}>{option}</button>)}
+        </div>}
+      </div>
+      <textarea ref={input} rows={2} autoFocus aria-label="Your answer" aria-describedby="question-text" disabled={disabled}
+        placeholder={options.length ? 'Or type your own answer…' : 'Type your answer…'}
+        value={draft} onChange={e => update({ question: { ...question, draft: e.target.value } })}
+        onKeyDown={e => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            submit()
+          }
+        }}/>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="row">
+        <button className="send stop" title="Stop agent (Esc)" disabled={stopping} onClick={stop}><Square fill="currentColor"/></button>
+        <button className="btn push" disabled={disabled} title="Continue without an answer" onClick={() => answer(null)}>Skip</button>
+        <button className="btn solid" disabled={disabled || !draft.trim()} onClick={submit}>Send answer<ArrowUp/></button>
+      </div>
+    </div>
+  </div>
+}
+
 export function Composer({ pine, repo, folders, pick, connectAccount }: {
   pine: Pine; repo?: Repository | null; folders: string[]; pick: () => void; connectAccount: () => void
 }) {
@@ -101,14 +146,15 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
   }, [task.id, pine.catalog, savedDefault])
 
   useLayoutEffect(() => {
-    const field = input.current!
+    const field = input.current
+    if (!field) return
     field.style.height = 'auto'
     field.style.height = field.scrollHeight + 'px'
-  }, [task.draft, task.id])
+  }, [task.draft, task.id, task.question?.requestId])
   useEffect(() => {
     closeMenu()
     if (!task.loading) input.current?.focus()
-  }, [task.id, task.loading])
+  }, [task.id, task.loading, task.question?.requestId])
   useEffect(() => {
     if (!task.running && menu === 'send') closeMenu()
   }, [task.running, menu])
@@ -148,13 +194,13 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
     const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) {
         e.preventDefault()
-        drag(true)
+        drag(!task.question)
       }
     }
     const drop = (e: DragEvent) => {
       e.preventDefault()
       drag(false)
-      if (e.dataTransfer?.files.length && !reading) void attach([...e.dataTransfer.files])
+      if (!task.question && e.dataTransfer?.files.length && !reading) void attach([...e.dataTransfer.files])
     }
     const leave = (e: DragEvent) => { if (!e.relatedTarget) drag(false) }
     window.addEventListener('dragover', over)
@@ -194,6 +240,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
     input.current?.focus()
   }
 
+  if (task.question) return <QuestionCard key={task.question.requestId} pine={pine} question={task.question}/>
   return <div className={'composer-wrap ' + (dragging ? 'dragging' : '')}>
     <div className="queued" aria-live="polite">
       {task.queue && <>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Attachment, Folder, Line, Project, Repository, SendMode, Thread, Update } from '../shared/protocol'
+import type { Attachment, Folder, Line, Project, Question, Repository, SendMode, Thread, Update } from '../shared/protocol'
 import { notify, request } from './bridge'
 import { readArchive, sessionLists, updateArchive, worktreeForArchive } from './sessionArchive'
 import { useRuntime } from './useRuntime'
@@ -18,6 +18,7 @@ export interface Task extends Thread {
   running?: string
   sendMode?: SendMode
   queue?: Extract<Update, { type: 'queue' }>
+  question?: Question & { draft?: string; sending?: boolean; error?: string }
   partial?: string
   error?: string
   loading?: boolean
@@ -45,6 +46,7 @@ function applyUpdate(task: Task, event: Update): Partial<Task> {
   if (event.type === 'status') return task.running === 'Stopping' ? {} : { running: event.text }
   if (event.type === 'title') return { title: event.text, updated: Date.now() }
   if (event.type === 'queue') return { queue: event }
+  if (event.type === 'question') return { question: event.question ?? undefined }
   const { line } = event
   const lines = [...(task.lines ?? [])]
   if (line.role === 'tool' && line.output !== undefined) {
@@ -140,6 +142,9 @@ export function usePine(pinned: string[]) {
   const runtime = useRuntime(event => {
     if (event.type === 'worktree') setProjects(old => ({ ...old, [event.cwd]: event.project }))
     patch(event.id, old => applyUpdate(old, event))
+    if (event.type === 'question' && event.question && (selected.current !== event.id || !document.hasFocus())) {
+      notify('Pine · Waiting for your answer', event.question.text.slice(0, 160)).catch(() => {})
+    }
   }, refresh)
   const { catalog, fatal } = runtime
 
@@ -249,7 +254,7 @@ export function usePine(pinned: string[]) {
     const newWorktree = isDraft(task) && workspace === 'worktree'
     const mode = task.sendMode ?? 'steer'
     const restore = (old: Task): Partial<Task> => ({
-      ...(!task.running && { running: undefined, queue: undefined, sendMode: undefined }),
+      ...(!task.running && { running: undefined, queue: undefined, question: undefined, sendMode: undefined }),
       // Until Git succeeds, stopping or failing leaves a retryable worktree draft.
       ...(old.creatingWorktree && { updated: 0, creatingWorktree: false, workspace: 'worktree' }),
       draft: old.draft || text, files: old.files?.length ? old.files : attachments,
@@ -267,7 +272,7 @@ export function usePine(pinned: string[]) {
       const result = await request('prompt', { id, cwd, newWorktree, text, attachments, model: model.key, level, mode })
       if (!result) return
       patch(id, old => result.stopped && old.creatingWorktree ? restore(old) : ({
-        running: undefined, queue: undefined, sendMode: undefined, partial: '', unread: selected.current !== id,
+        running: undefined, queue: undefined, question: undefined, sendMode: undefined, partial: '', unread: selected.current !== id,
         title: result.title || old.title, updated: Date.now(), version: result.version ?? old.version,
         lines: result.stopped ? [...old.lines!, { role: 'note', text: 'Stopped' }] : old.lines,
       }))
@@ -277,6 +282,18 @@ export function usePine(pinned: string[]) {
     } catch (e) {
       patch(id, old => ({ ...restore(old), error: reason(e), unread: selected.current !== id }))
     }
+  }
+
+  function answer(text: string | null) {
+    const { id, question } = task
+    if (!question || question.sending || task.running === 'Stopping') return
+    const { requestId } = question
+    patch(id, { question: { ...question, sending: true, error: undefined } })
+    // Only the bridge dismisses the question. Another one may arrive before this reply.
+    request('answer', { id, requestId, text }).catch(e => {
+      patch(id, old => old.question?.requestId === requestId
+        ? { question: { ...question, error: reason(e) } } : {})
+    })
   }
 
   function stop() {
@@ -289,7 +306,7 @@ export function usePine(pinned: string[]) {
     task, sessions, archived, model, models, catalog, level, loading, fatal, error, runtime,
     update: (changes: Partial<Task>) => patch(active, changes),
     archiveTree: (t: Task) => worktreeForArchive(t, sessions, projects), worktreeRemoved,
-    refresh, newTask, openTask, setArchived, send, stop, setError, projectOf, worktreeOf, syncBranches,
+    refresh, newTask, openTask, setArchived, send, answer, stop, setError, projectOf, worktreeOf, syncBranches,
   }
 }
 

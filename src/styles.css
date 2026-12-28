@@ -190,6 +190,19 @@ h1 { font-size: clamp(22px, 4.3cqw, 28px); line-height: 1.24; font-weight: 540; 
 .chip button svg { width: 13px }
 .drop-zone { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; background: #172822f9; border: 1px dashed var(--mint); color: var(--mint); border-radius: inherit; pointer-events: none }
 
+/* Clarifying questions */
+.question { display: flex; flex-direction: column; padding: 15px 16px 13px; max-height: 65vh; gap: 10px }
+.question, .question:focus-within { border-color: #90e1bb55 }
+.question-heading { color: var(--mint); font-weight: 540; font-size: 12px }
+.question-body { overflow-y: auto; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text }
+.question-body p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--strong); white-space: pre-wrap }
+.question-options { display: flex; flex-wrap: wrap; gap: 7px; padding: 12px 0 2px }
+.question-options .btn { text-align: left; max-width: 100%; padding: 6px 11px; font-size: 13px; line-height: 1.45 }
+.question-options .btn:hover:not(:disabled) { background: #90e1bb12; border-color: #90e1bb70; color: var(--mint) }
+.question textarea { flex: none; padding: 10px 0 0; margin: 0; width: 100%; border-top: 1px solid var(--edge) }
+.question textarea:focus { border-color: #90e1bb70 }
+.question .error { margin: 0 }
+
 /* Transcript */
 .transcript { flex: 1; min-height: 0; overflow-y: auto; -webkit-user-select: text; user-select: text }
 .conversation { width: min(746px, 100% - 56px); margin: 0 auto; padding: 15px 0 12px; color: #e3e4e7; font-size: 14px; line-height: 1.68; letter-spacing: -.009em; overflow-wrap: anywhere }
@@ -198,6 +211,8 @@ h1 { font-size: clamp(22px, 4.3cqw, 28px); line-height: 1.24; font-weight: 540; 
 .user-message img { display: block; max-width: min(290px, 100%); max-height: 210px; margin: 4px 0; border-radius: 8px }
 .answer { display: flex; align-items: flex-start; gap: 13px; margin: 20px 0 5px }
 .answer > svg { margin-top: 2px; color: var(--mint) }
+.clarified { white-space: pre-wrap }
+.clarified + .user-message { margin-top: 12px }
 .markdown { flex: 1; min-width: 0 }
 .copy { opacity: 0; color: var(--dim); width: 24px; min-width: 24px; height: 24px }
 .copy svg { width: 13px; height: 13px }

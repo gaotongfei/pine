@@ -55,10 +55,10 @@ const server = createServer(async (req, res) => {
     const choices = [{ index: 0, delta, finish_reason }]
     res.write('data: ' + JSON.stringify({ id: 'test', model: 'tiny', choices }) + '\n\n')
   }
-  function call(name, args) {
-    send({ role: 'assistant', tool_calls: [{
-      index: 0, id: 'call_' + name, type: 'function', function: { name, arguments: JSON.stringify(args) },
-    }] })
+  function call(name, ...inputs) {
+    send({ role: 'assistant', tool_calls: inputs.map((args, index) => ({
+      index, id: 'call_' + name + (index ? '_' + index : ''), type: 'function', function: { name, arguments: JSON.stringify(args) },
+    })) })
     send({}, 'tool_calls')
   }
   if (naming) {
@@ -70,6 +70,10 @@ const server = createServer(async (req, res) => {
     send({ role: 'assistant', content: '  “' })
     send({ content: text.startsWith('write: ') ? 'Update   answer.txt / output!”  ' : 'First   request summary”  ' })
     send({}, 'stop')
+  } else if (last.role === 'user' && text?.startsWith('clarify')) {
+    const questions = [{ question: 'Which format?', options: ['CSV', 'JSON'] }]
+    if (text === 'clarify twice') questions.push({ question: 'Which fields?' })
+    call('ask_user', ...questions)
   } else if (last.role === 'user' && text === 'look up docs') {
     call('web_search', { query: 'public docs' })
   } else if (last.role === 'tool' && last.tool_call_id === 'call_web_search') {
@@ -108,7 +112,7 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 }))
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
-const { prompt, history, list, stop, catalog, runningFolders } = await import('../bridge-dist/bridge/sessions.js')
+const { prompt, answer, history, list, stop, catalog, runningFolders } = await import('../bridge-dist/bridge/sessions.js')
 const { projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
   const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
@@ -117,9 +121,9 @@ function input(cwd, text) {
 
 const activeTools = () => requests.at(-1).tools.map(t => t.function.name).sort()
 const web = ['web_fetch', 'web_search']
-const coding = ['bash', 'edit', 'read', 'write']
+const coding = ['ask_user', 'bash', 'edit', 'read', 'write']
 
-test('standalone chats stream, accept attachments, and receive only web tools and no context files', { timeout: 12000 }, async () => {
+test('standalone chats stream, accept attachments, and never receive local tools or context files', { timeout: 12000 }, async () => {
   const models = await catalog()
   assert.equal(models.defaultModel, 'pine-test/tiny')
   assert.equal(models.defaultLevel, 'low')
@@ -139,7 +143,7 @@ test('standalone chats stream, accept attachments, and receive only web tools an
   assert.match(JSON.stringify(naming.messages.at(-1)), /summarize.*note\.txt/)
   assert.doesNotMatch(JSON.stringify(naming.messages), /context-marker|user-provided-note/)
   assert.ok(events.some(e => e.type === 'delta' && e.text.includes('Hello')))
-  assert.deepEqual(activeTools(), web)
+  assert.deepEqual(activeTools(), ['ask_user', ...web])
   const transcript = JSON.stringify(requests.at(-1).messages)
   assert.match(transcript, /user-provided-note/)
   assert.doesNotMatch(transcript, /context-marker/)
@@ -267,6 +271,88 @@ test('project sessions use their own working folder and record tool calls', asyn
   assert.match(lines.find(line => line.role === 'tool').args, /answer.txt/)
 })
 
+function asking(t, message) {
+  const questions = []
+  let ready = Promise.withResolvers()
+  const done = prompt(message, event => {
+    if (event.type !== 'question') return
+    questions.push(event.question)
+    if (event.question) ready.resolve(event.question)
+  })
+  t.after(() => stop(message.id))
+  return {
+    done, questions,
+    async next() {
+      const question = await Promise.race([ready.promise, done.then(() => { throw new Error('No question received') })])
+      ready = Promise.withResolvers()
+      return { id: message.id, requestId: question.requestId }
+    },
+  }
+}
+
+test('questions pause in order, resume the same turn with choices or free text, and persist in history', { timeout: 12000 }, async t => {
+  const message = input(project, 'clarify twice')
+  const start = requests.length
+  const run = asking(t, message)
+  const first = await run.next()
+  assert.equal(requests.length, start + 1)
+  assert.deepEqual(activeTools(), coding)
+  assert.match(JSON.stringify(requests.at(-1).messages), /Use ask_user to clarify/)
+  assert.deepEqual(run.questions, [{ requestId: first.requestId, text: 'Which format?', options: ['CSV', 'JSON'] }])
+  assert.throws(() => answer({ ...first, text: '  ' }), /answer or skip/)
+  answer({ ...first, text: 'JSON' })
+  const second = await run.next()
+  assert.deepEqual(run.questions.slice(1), [null, { requestId: second.requestId, text: 'Which fields?', options: [] }])
+  assert.throws(() => answer({ ...first, text: 'CSV' }), /no longer/)
+  answer({ ...second, text: '  Name and\nemail  ' })
+  assert.equal((await run.done).stopped, false)
+  assert.equal(run.questions.at(-1), null)
+  assert.equal(requests.length, start + 2)
+  const results = requests.at(-1).messages.slice(-2)
+  assert.deepEqual(results.map(m => m.role), ['tool', 'tool'])
+  assert.deepEqual(results.map(m => m.content), ['User answered: JSON', 'User answered: Name and\nemail'])
+  const lines = history(message.id).lines
+  assert.deepEqual(lines.map(l => l.role), ['user', 'tool', 'tool', 'assistant'])
+  assert.deepEqual(lines.slice(1, 3).map(l => l.clarification), [
+    { question: 'Which format?', answer: 'JSON' }, { question: 'Which fields?', answer: 'Name and\nemail' },
+  ])
+})
+
+test('chat and read-only questions are isolated; skipping does not imply consent', { timeout: 12000 }, async t => {
+  const chat = asking(t, input(null, 'clarify'))
+  const first = await chat.next()
+  const ask = asking(t, { ...input(project, 'clarify'), id: 'pine-ask-' + randomUUID() })
+  const second = await ask.next()
+  assert.throws(() => answer({ ...first, id: second.id, text: 'JSON' }), /no longer/)
+  answer({ ...second, text: null })
+  await ask.done
+  assert.match(requests.at(-1).messages.at(-1).content, /skipped.*consent/)
+  assert.deepEqual(history(second.id).lines[1].clarification, { question: 'Which format?', answer: null })
+  assert.equal(chat.questions.length, 1)
+  answer({ ...first, text: 'TSV' })
+  await chat.done
+  assert.equal(requests.at(-1).messages.at(-1).content, 'User answered: TSV')
+  assert.throws(() => answer({ ...first, text: 'late reply' }), /no longer/)
+})
+
+test('stop and interrupt dismiss pending questions even when a provider reuses a tool call ID', { timeout: 12000 }, async t => {
+  const message = input(project, 'clarify')
+  const run = asking(t, message)
+  const first = await run.next()
+  await prompt({ ...message, mode: 'interrupt' }, () => {})
+  const second = await run.next()
+  assert.equal(run.questions[1], null)
+  assert.throws(() => answer({ ...first, text: 'late reply' }), /no longer/)
+  await stop(message.id)
+  assert.equal((await run.done).stopped, true)
+  assert.equal(run.questions.at(-1), null)
+  assert.throws(() => answer({ ...second, text: 'late reply' }), /no longer/)
+  assert.deepEqual(runningFolders(), [])
+  const lines = history(message.id).lines.filter(l => l.role === 'tool')
+  assert.equal(lines.length, 2)
+  assert.ok(lines.every(l => l.failed && !l.clarification))
+})
+
 function gitProject() {
   const cwd = mkdtempSync(join(process.cwd(), 'task repo '))
   const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd })
@@ -360,11 +446,11 @@ test('project Chat keeps web and read-only file tools on existing Ask IDs, inclu
   const message = { ...input(folder, 'please read'), id: 'pine-ask-' + randomUUID() }
   await prompt(message, () => {})
   assert.match(JSON.stringify(requests.at(-1).messages), /local changes/)
-  assert.deepEqual(activeTools(), ['find', 'grep', 'ls', 'read', ...web])
+  assert.deepEqual(activeTools(), ['ask_user', 'find', 'grep', 'ls', 'read', ...web])
   assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /context-marker/)
   assert.equal((await list()).find(t => t.id === message.id).cwd, folder)
   await prompt({ ...message, text: 'write: forbidden' }, () => {})
-  assert.deepEqual(activeTools(), ['find', 'grep', 'ls', 'read', ...web])
+  assert.deepEqual(activeTools(), ['ask_user', 'find', 'grep', 'ls', 'read', ...web])
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
   await assert.rejects(prompt({ ...message, newWorktree: true }, () => {}), /new project task/)
   assert.equal((await repository(cwd)).trees.length, 1)
@@ -481,7 +567,7 @@ test('interrupt aborts the live stream and sends immediately in the same chat wi
   assert.deepEqual(lines.filter(l => l.role === 'user').map(l => l.text), ['wait for stop', 'change course', 'later'])
   assert.equal(lines.at(-1).text, 'Hello there!')
   assert.equal(events.filter(e => e.type === 'line' && e.line.role === 'user').length, 3)
-  assert.deepEqual(activeTools(), web)
+  assert.deepEqual(activeTools(), ['ask_user', ...web])
 })
 
 test('a send during startup waits for the session instead of starting another one', { timeout: 12000 }, async () => {

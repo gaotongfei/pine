@@ -1,8 +1,8 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle, Terminal } from 'lucide-react'
+import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle, MessageCircleQuestionMark, Terminal } from 'lucide-react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { Line } from '../shared/protocol'
+import { ASK_USER, type Line } from '../shared/protocol'
 import type { Task } from './usePine'
 import { CopyText, Diff, PineMark } from './common'
 
@@ -16,6 +16,13 @@ function toolSummary(args: string) {
 const Message = memo(function Message({ line, running }: { line: Line; running?: boolean }) {
   if (line.role === 'note') return <div className="note">{line.text}</div>
   if (line.role === 'tool') {
+    if (line.clarification) {
+      const { question, answer } = line.clarification
+      return <>
+        <div className="answer clarified"><MessageCircleQuestionMark/>{question}</div>
+        {answer === null ? <div className="note">Skipped</div> : <Message line={{ role: 'user', text: answer }}/>}
+      </>
+    }
     const pending = line.output === undefined
     return <details className="tool">
       <summary>
@@ -59,7 +66,7 @@ function Steps({ lines, running }: { lines: ToolLine[]; running: boolean }) {
       <strong>{lines.length} {lines.length === 1 ? 'step' : 'steps'}</strong>
       {failed > 0 && <span className="danger">{failed} failed</span>}
     </button>
-    {expanded && lines.map(line => <Message key={line.callId} line={line} running={running}/>)}
+    {expanded && lines.map((line, i) => <Message key={i + '-' + line.callId} line={line} running={running}/>)}
   </>
 }
 
@@ -67,12 +74,13 @@ const Messages = memo(function Messages({ lines, running }: { lines: Line[]; run
   const groups: (Line | ToolLine[])[] = []
   for (const line of lines) {
     const last = groups.at(-1)
-    if (line.role !== 'tool') groups.push(line)
+    if (line.role === 'tool' && line.name === ASK_USER && running && line.output === undefined) continue
+    if (line.role !== 'tool' || line.clarification) groups.push(line)
     else if (Array.isArray(last)) last.push(line)
     else groups.push([line])
   }
   return groups.map((group, i) => Array.isArray(group)
-    ? <Steps key={'steps-' + group[0].callId} lines={group} running={running}/>
+    ? <Steps key={i + '-' + group[0].callId} lines={group} running={running}/>
     : <Message key={i} line={group}/>)
 })
 
@@ -82,7 +90,7 @@ export function Transcript({ task }: { task: Task }) {
   useLayoutEffect(() => {
     const body = scroll.current!
     if (follow.current) body.scrollTop = body.scrollHeight
-  }, [task.lines, task.partial, task.running, task.queue])
+  }, [task.lines, task.partial, task.running, task.queue, task.question?.requestId])
   return <div className="transcript" ref={scroll} onScroll={e => {
     const node = e.currentTarget
     follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80
@@ -91,7 +99,7 @@ export function Transcript({ task }: { task: Task }) {
       {task.loading && <div className="hint"><LoaderCircle className="spin"/>Opening session…</div>}
       {task.lines && <Messages lines={task.lines} running={!!task.running}/>}
       {task.partial && <Message line={{ role: 'assistant', text: task.partial }}/>}
-      {task.running && <div className="working" role="status"><LoaderCircle className="spin"/>{task.partial ? 'Responding' : task.running}…</div>}
+      {task.running && !task.question && <div className="working" role="status"><LoaderCircle className="spin"/>{task.partial ? 'Responding' : task.running}…</div>}
       {task.error && task.error !== (task.lines?.at(-1) as { text?: string })?.text &&
         <p className="error">{task.error}</p>}
     </div>
