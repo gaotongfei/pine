@@ -5,8 +5,8 @@
   "type": "module",
   "engines": { "node": ">=22.19.0" },
   "scripts": {
-    "dev": "tauri dev",
-    "build": "tauri build",
+    "dev": "node scripts/tauri.mjs dev",
+    "build": "node scripts/tauri.mjs build",
     "dev:ui": "npm run bridge && vite",
     "build:ui": "npm run check && vite build",
     "bridge": "tsc -p tsconfig.bridge.json",

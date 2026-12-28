@@ -9,6 +9,8 @@ import { Close, Dialog, PineMark, Shortcut } from './common'
 import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type WorktreeChoice } from './sessionArchive'
 import { canArchive, isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
+const buildBranch = import.meta.env.VITE_PINE_BUILD_BRANCH
+
 function ago(date: number) {
   const mins = Math.floor((Date.now() - date) / 60_000)
   if (mins < 1) return 'now'
@@ -119,6 +121,7 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
     </div>
     <div className="sidebar-footer">
       <PineMark size={19}/><strong>Pine</strong>
+      {buildBranch && <small className="truncate" title={`Local build: ${buildBranch}`}>{buildBranch}</small>}
       <button className="icon" title="Settings (⌘,)" onClick={() => showDialog('settings')}>
         {pine.runtime.latest?.newer && pine.runtime.status?.version && <span className="unread" title="Pi update available"/>}<Settings2/>
       </button>
