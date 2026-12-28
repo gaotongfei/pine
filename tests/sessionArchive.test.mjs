@@ -45,6 +45,15 @@ test('archiving a subfolder targets the linked checkout, never the main folder o
   }
 })
 
+test('new tasks appear above earlier drafts and saved sessions, newest first', () => {
+  const old = { id: 'old', updated: 1 }
+  const recent = { id: 'recent', updated: 2 }
+  const draft = { id: 'draft', updated: 0, draft: 'Unsent' }
+  const fresh = { id: 'fresh', updated: 0 }
+  const { sessions } = sessionLists({ old, recent, draft, fresh }, new Set())
+  assert.deepEqual(sessions, [fresh, draft, recent, old])
+})
+
 test('archive follows session IDs across refresh and restart, without changing history or sibling tasks', () => {
   const task = { id: 'task', cwd: '/project', title: 'First task', updated: 1 }
   const other = { id: 'other', cwd: task.cwd, title: task.title, updated: 2 }

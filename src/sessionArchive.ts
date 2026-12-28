@@ -54,6 +54,7 @@ export function sessionLists(tasks: Record<string, Task>, ids: ReadonlySet<strin
   const archived: Task[] = []
   for (const task of Object.values(tasks).sort((a, b) => b.updated - a.updated)) {
     if (ids.has(task.id)) archived.push(task)
+    else if (task.updated === 0) sessions.unshift(task) // Drafts arrive in creation order, oldest first.
     else sessions.push(task)
   }
   return { sessions, archived }
