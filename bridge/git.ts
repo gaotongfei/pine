@@ -138,13 +138,15 @@ function isPullRequestUrl(url: unknown): url is string {
 // checkout and authenticate without passing credentials through the UI.
 export async function pullRequest({ root, branch }: Pick<Repository, 'root' | 'branch'>): Promise<PullRequestAction | null> {
   try {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env, GH_REPO: undefined, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1',
+    }
+    // Dock launches omit Homebrew. Search it last for gh without changing the agent's PATH.
+    if (process.platform === 'darwin') env.PATH = `${env.PATH || '/usr/bin:/bin'}:/opt/homebrew/bin:/usr/local/bin`
     const { stdout } = await run('gh', [
       'api', 'graphql', '--hostname', 'github.com', '-F', 'owner={owner}', '-F', 'name={repo}',
       '-f', `ref=refs/heads/${branch}`, '-f', `query=${pullQuery}`,
-    ], {
-      cwd: root, timeout: 8000, maxBuffer: 64 * 1024,
-      env: { ...process.env, GH_REPO: undefined, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' },
-    })
+    ], { cwd: root, timeout: 8000, maxBuffer: 64 * 1024, env })
     const { data, errors } = JSON.parse(stdout)
     if (errors?.length) return null
     const repo = data.repository

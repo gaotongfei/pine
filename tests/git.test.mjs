@@ -57,16 +57,20 @@ test('GitHub links use the selected worktree and distinguish no PR from a failed
     process.env.PATH = path
     rmSync(root, { recursive: true, force: true })
   })
-  // Never use the user's gh, credentials or network.
+  // Keep the stub first even for failed lookups, so we never use the user's Homebrew gh.
   process.env.PATH = root
   const branch = 'feat/fix#17&more'
-  assert.equal(await pullRequest({ root, branch }), null)
   writeFileSync(join(root, 'gh'), `#!/bin/sh
     [ "$1 $2" = 'api graphql' ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 1
+    printf '%s' "$PATH" > gh-path
     printf '%s\\n' "$@" > args
     IFS= read -r reply < response || exit 1
     printf '%s' "$reply"
   `, { mode: 0o755 })
+  assert.equal(await pullRequest({ root, branch }), null) // No response yet: the stub exits with an error.
+  assert.equal(process.env.PATH, root)
+  assert.equal(readFileSync(join(root, 'gh-path'), 'utf8'),
+    process.platform === 'darwin' ? `${root}:/opt/homebrew/bin:/usr/local/bin` : root)
   const url = 'https://github.com/example/pine'
   const base = 'release/v1'
   function lookup(nodes, head = branch) {
