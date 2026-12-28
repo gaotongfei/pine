@@ -14,6 +14,7 @@ export interface Task extends Thread {
   model?: string
   level?: string
   draft?: string
+  nextStep?: Extract<Update, { type: 'nextStep' }>
   files?: Attachment[]
   running?: string
   sendMode?: SendMode
@@ -45,6 +46,7 @@ function applyUpdate(task: Task, event: Update): Partial<Task> {
   }
   if (event.type === 'status') return task.running === 'Stopping' ? {} : { running: event.text }
   if (event.type === 'title') return { title: event.text, updated: Date.now() }
+  if (event.type === 'nextStep') return { nextStep: event }
   if (event.type === 'queue') return { queue: event }
   if (event.type === 'question') return { question: event.question ?? undefined }
   const { line } = event
@@ -261,7 +263,7 @@ export function usePine(pinned: string[]) {
     })
     // Pi emits each user line when delivered, which may be after later steering messages.
     patch(id, {
-      draft: '', files: [], sendMode: undefined, updated: Date.now(), error: undefined,
+      draft: '', files: [], nextStep: undefined, sendMode: undefined, updated: Date.now(), error: undefined,
       ...(!task.running && {
         running: newWorktree ? 'Naming and creating worktree' : 'Starting Pi', creatingWorktree: newWorktree,
         partial: '', model: model.key, level,

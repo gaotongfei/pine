@@ -72,7 +72,7 @@ export interface Question {
 }
 
 export type Line =
-  | { role: 'user' | 'assistant' | 'note'; text: string; images?: string[] }
+  | { role: 'user' | 'assistant' | 'note'; text: string; images?: string[]; timestamp?: number }
   | {
       role: 'tool'; callId: string; name: string; args: string; output?: string; diff?: string; failed?: boolean
       clarification?: { question: string; answer: string | null }
@@ -108,6 +108,7 @@ export type Update = { id: string } & (
   | { type: 'delta'; text: string }
   | { type: 'status'; text: string }
   | { type: 'title'; text: string }
+  | { type: 'nextStep'; text: string; replyAt: number }
   | { type: 'worktree'; cwd: string; project: Project }
   | { type: 'queue'; steering: string[]; followUp: string[] }
   | { type: 'question'; question: Question | null }
