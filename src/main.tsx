@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
-  ChevronRight, Files, Folder, GitBranch, LoaderCircle, MessageCircle, PanelLeft,
+  ChevronRight, Files, Folder, GitBranch, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft,
 } from 'lucide-react'
 import { isProjectChat, type Repository } from '../shared/protocol'
 import { ConnectAccount } from './Accounts'
@@ -28,6 +28,7 @@ function App() {
   const repo = git?.cwd === cwd ? git.repo : undefined
   const [revision, setRevision] = useState(0)
   const running = sessions.filter(t => t.running)
+  const waiting = running.filter(t => t.question).length
   const hasAccount = pine.catalog?.providers.some(p => p.status)
   const canConnect = pine.catalog && !runtime.fatal && !running.length && !runtime.changing && !runtime.login
   const connectAccount = () => setDialog(canConnect ? 'connect' : 'settings')
@@ -152,7 +153,8 @@ function App() {
           {!!running.length && <button className="busy-count" title="Running agents" onClick={() => {
             if (running.length === 1) openTask(running[0])
             else setDialog('running')
-          }}><LoaderCircle className="spin"/>{running.length} running</button>}
+          }}>{waiting ? <><MessageCircleQuestionMark/>{waiting === running.length ? waiting : `${waiting} of ${running.length}`} waiting</>
+            : <><LoaderCircle className="spin"/>{running.length} running</>}</button>}
           {repo && <>
             {repo.branches.includes(repo.branch) && <PullRequestLink key={`${repo.root}:${repo.branch}`} repo={repo} onError={setError}/>}
             <button className={'pick ' + (panel === 'git' ? 'selected' : '')}
