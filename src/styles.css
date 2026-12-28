@@ -236,7 +236,7 @@ h1 { font-size: clamp(22px, 4.3cqw, 28px); line-height: 1.24; font-weight: 540; 
 .steps, .tool summary { display: flex; padding: 6px; color: var(--sub) }
 .steps { width: 100%; justify-content: flex-start; margin: 1px 0; padding-left: 29px; font-size: 12px }
 .tool { margin: 1px 0 1px 43px; font-size: 12px }
-.tool summary { align-items: center; gap: 7px; cursor: pointer; border-radius: 6px; list-style: none }
+.tool summary { align-items: center; gap: 7px; padding-block: 4px; cursor: pointer; border-radius: 6px; list-style: none }
 .tool summary::-webkit-details-marker { display: none }
 .steps svg, .tool svg { width: 13px; height: 13px }
 .tool[open] summary svg:first-child, .expanded { transform: rotate(90deg) }
