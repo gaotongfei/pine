@@ -53,6 +53,8 @@ npm run build
 open src-tauri/target/release/bundle/macos/Pine.app
 ```
 
+`npm run dev` and local `npm run build` show the Git branch used to build Pine in the macOS app menu and beside **Pine** at the bottom of the sidebar. DMG builds (`npm run build -- --bundles dmg`) and CI builds keep the plain **Pine** name.
+
 Development and tests use the Pi SDK pinned in `package-lock.json` by default. Development runtime selections are separate from production. The build runs `scripts/prepare-node.mjs` for the Cargo target, downloads the official Node 24 LTS archive and verifies its pinned SHA-256 before extraction. Archives are cached under `src-tauri/binaries/`. Tauri signs the Node sidecar with the JIT entitlement required by V8 and includes npm as a private resource.
 
 The default build targets the host architecture. With the matching Rust target installed, use `npm run build -- --target aarch64-apple-darwin` or `npm run build -- --target x86_64-apple-darwin` for an architecture-specific app.
