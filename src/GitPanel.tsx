@@ -7,6 +7,7 @@ import type { API, Change, GitAction, PullRequestAction, Repository } from '../s
 import { request } from './bridge'
 import { Close, Diff } from './common'
 import { FileViewer } from './FileViewer'
+import { ResizablePanel } from './ResizablePanel'
 import { reason } from './usePine'
 
 const pullIcons = {
@@ -93,7 +94,7 @@ export function GitPanel({ cwd, repo, view, select, file, refresh, close, open, 
     setForm(action)
     setError('')
   }
-  return <aside className="git-panel">
+  return <ResizablePanel panel="git-panel">
     <div className="panel-header">
       {view === 'git' ? <strong>Branches & worktrees</strong> : repo ?
         <div className="file-tabs" role="group" aria-label="File view">
@@ -149,5 +150,5 @@ export function GitPanel({ cwd, repo, view, select, file, refresh, close, open, 
         {error && <p className="error">{error}</p>}
       </>}
     </div>}
-  </aside>
+  </ResizablePanel>
 }

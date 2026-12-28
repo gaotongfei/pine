@@ -145,12 +145,21 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
     if (choice) update(choice)
   }, [task.id, pine.catalog, savedDefault])
 
-  useLayoutEffect(() => {
+  function fitDraft() {
     const field = input.current
     if (!field) return
     field.style.height = 'auto'
     field.style.height = field.scrollHeight + 'px'
-  }, [task.draft, task.id, task.question?.requestId])
+  }
+  useLayoutEffect(fitDraft, [task.draft, task.id, task.question?.requestId])
+  useLayoutEffect(() => {
+    // Observe the chat, not the textarea whose height we change.
+    const chat = input.current?.closest('.chat')
+    if (!chat) return
+    const observer = new ResizeObserver(fitDraft)
+    observer.observe(chat)
+    return () => observer.disconnect()
+  }, [task.question?.requestId])
   useEffect(() => {
     closeMenu()
     if (!task.loading) input.current?.focus()
