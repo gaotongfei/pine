@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline'
 import type { API, Catalog, Update } from '../shared/protocol.js'
+import { openWebLink } from './links.js'
 
 function send(value: object) {
   process.stdout.write('pine:' + JSON.stringify(value) + '\n')
@@ -34,6 +35,7 @@ async function main() {
     openLoginLink: input => accounts.open(input),
     cancelLogin: id => accounts.cancel(id),
     history: ({ id, version }) => sessions.history(id, version),
+    openWebLink, previewFile: sessions.previewFile,
     prompt: input => sessions.prompt(input, (event: Update) => send(event)),
     answer: sessions.answer, stop: sessions.stop, git: git.repository, patch: git.patch,
     pullRequest: git.pullRequest, openPullRequest: git.openPullRequest,
