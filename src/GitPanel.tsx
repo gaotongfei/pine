@@ -98,8 +98,8 @@ export function GitPanel({ cwd, repo, view, select, file, refresh, close, open, 
       {view === 'git' ? <strong>Branches & worktrees</strong> : repo ?
         <div className="file-tabs" role="group" aria-label="File view">
           <button aria-pressed={view === 'changes'} onClick={() => select('changes')}>Changes</button>
-          <button aria-pressed={view === 'file'} onClick={() => select('file')}>File viewer</button>
-        </div> : <strong>File viewer</strong>}
+          <button aria-pressed={view === 'file'} onClick={() => select('file')}>File</button>
+        </div> : <strong>File</strong>}
       {busy && <LoaderCircle className="spin"/>}
       {view === 'file' ? <button className="icon push" title="Refresh file" disabled={!file}
         onClick={() => reloadFile(n => n + 1)}><RefreshCw/></button> :
