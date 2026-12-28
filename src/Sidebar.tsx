@@ -6,6 +6,7 @@ import {
 import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
+import { ResizablePanel } from './ResizablePanel'
 import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type WorktreeChoice } from './sessionArchive'
 import { canArchive, isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
@@ -71,7 +72,7 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
   }
   const chats = sessions.filter(t => t.cwd === null && (!isDraft(t) || t.draft || t.files?.length))
   const visible = all ? folders : folders.filter((f, i) => i < 7 || activeFolder === f || sessions.some(t => folderOf(t) === f && t.running))
-  return <aside className="sidebar">
+  return <ResizablePanel panel="sidebar">
     <div className="sidebar-top" data-tauri-drag-region>
       <button className="icon" title="Hide sidebar (⌘B)" onClick={collapse}><PanelLeft/></button>
     </div>
@@ -126,7 +127,7 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
         {pine.runtime.latest?.newer && pine.runtime.status?.version && <span className="unread" title="Pi update available"/>}<Settings2/>
       </button>
     </div>
-  </aside>
+  </ResizablePanel>
 }
 
 export function SearchDialog({ mode, folders, pine, close }: {

@@ -112,12 +112,25 @@ export function Transcript({ task, openFile }: { task: Task; openFile: (href: st
   const project = useMemo(() => task.cwd ? { cwd: task.cwd, open: openFile } : null, [task.cwd, openFile])
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
-  useLayoutEffect(() => {
+  const lastWidth = useRef(0)
+  function followLatest() {
     const body = scroll.current!
     if (follow.current) body.scrollTop = body.scrollHeight
-  }, [task.lines, task.partial, task.running, task.queue, task.question?.requestId])
+  }
+  useLayoutEffect(followLatest, [task.lines, task.partial, task.running, task.queue, task.question?.requestId])
+  useLayoutEffect(() => {
+    const body = scroll.current!
+    const observer = new ResizeObserver(() => {
+      lastWidth.current = body.clientWidth
+      followLatest()
+    })
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [])
   return <div className="transcript" ref={scroll} onScroll={e => {
     const node = e.currentTarget
+    // Rewrapping can fire a scroll event before the resize observer runs.
+    if (node.clientWidth !== lastWidth.current) return
     follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 80
   }}>
     <div className="conversation">
