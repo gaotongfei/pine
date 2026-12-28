@@ -4,6 +4,7 @@ import {
   MessageCircle, MessageCircleQuestionMark, Paperclip, Search, Square, Star, X,
 } from 'lucide-react'
 import { isProjectChat, type Attachment, type Repository } from '../shared/protocol'
+import { Shortcut } from './common'
 import { defaultForDraft, readModelDefault, writeModelDefault } from './modelDefault'
 import { isDraft, nameOf, reason, type Pine, type Workspace } from './usePine'
 
@@ -113,6 +114,10 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
 }) {
   const { task, models, model, level, update, send, stop, setError } = pine
   const files = task.files ?? []
+  const last = task.lines?.at(-1)
+  // A refreshed CLI session may have moved on since this suggestion was requested.
+  const nextStep = !task.running && !task.draft && last?.role === 'assistant' && last.timestamp === task.nextStep?.replyAt
+    ? task.nextStep?.text : undefined
   const tree = pine.worktreeOf(task)
   const [menu, setMenu] = useState<'model' | 'level' | 'folder' | 'workspace' | 'send' | null>(null)
   const draftProject = isDraft(task) && !!task.cwd
@@ -151,7 +156,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
     field.style.height = 'auto'
     field.style.height = field.scrollHeight + 'px'
   }
-  useLayoutEffect(fitDraft, [task.draft, task.id, task.question?.requestId])
+  useLayoutEffect(fitDraft, [task.draft, task.id, task.question?.requestId, nextStep])
   useLayoutEffect(() => {
     // Observe the chat, not the textarea whose height we change.
     const chat = input.current?.closest('.chat')
@@ -266,7 +271,8 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
         </div>)}
       </div>}
       <textarea ref={input} rows={2} aria-label="Message Pi"
-        placeholder={isProjectChat(task.id) ? 'Chat about this project…' : task.cwd ? 'Describe a task for Pi…' : 'Message Pi…'}
+        aria-keyshortcuts={nextStep ? 'Tab' : undefined}
+        placeholder={nextStep ?? (isProjectChat(task.id) ? 'Chat about this project…' : task.cwd ? 'Describe a task for Pi…' : 'Message Pi…')}
         value={task.draft ?? ''} onChange={e => update({ draft: e.target.value })}
         onPaste={e => {
           if (e.clipboardData.files.length) {
@@ -275,7 +281,11 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
           }
         }}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.nativeEvent.isComposing || e.shiftKey) return
+          if (e.key === 'Tab' && nextStep && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault()
+            update({ draft: nextStep, nextStep: undefined })
+          } else if (e.key === 'Enter') {
             e.preventDefault()
             submit()
           }
@@ -330,6 +340,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
           </div>}
         </div>
         <div className="row push">
+          {nextStep && <Shortcut>Tab to fill</Shortcut>}
           {task.running && <>
             <button className="send stop" title="Stop agent (Esc)" disabled={stopping} onClick={stop}><Square fill="currentColor"/></button>
             <div className="picker">

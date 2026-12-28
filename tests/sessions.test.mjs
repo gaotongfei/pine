@@ -33,6 +33,9 @@ writeFileSync(join(project, 'answer.txt'), 'project-file-marker')
 const requests = []
 const resumeRead = Promise.withResolvers()
 const titleRequests = []
+const nextStepRequests = []
+const stepPending = Promise.withResolvers()
+const stepCancelled = Promise.withResolvers()
 const releaseTitle = Promise.withResolvers()
 const namingWorktree = Promise.withResolvers()
 const releaseWorktreeTitle = Promise.withResolvers()
@@ -43,7 +46,9 @@ const server = createServer(async (req, res) => {
   const last = body.messages.at(-1)
   const text = typeof last.content === 'string' ? last.content : last.content[0]?.text
   const naming = /session title/i.test(body.messages[0].content)
+  const suggesting = /most likely next message/i.test(body.messages[0].content)
   if (naming) titleRequests.push(body)
+  else if (suggesting) nextStepRequests.push(body)
   else requests.push(body)
   if (naming && text === 'title unavailable') {
     res.writeHead(400)
@@ -70,6 +75,14 @@ const server = createServer(async (req, res) => {
     send({ role: 'assistant', content: '  “' })
     send({ content: text.startsWith('write: ') ? 'Update   answer.txt / output!”  ' : 'First   request summary”  ' })
     send({}, 'stop')
+  } else if (suggesting) {
+    if (text.includes('slow next step')) {
+      stepPending.resolve()
+      res.once('close', () => stepCancelled.resolve())
+      return
+    }
+    send({ role: 'assistant', content: '  “Show   me an example”\nAnother idea' })
+    send({}, 'stop')
   } else if (last.role === 'user' && text?.startsWith('clarify')) {
     const questions = [{ question: 'Which format?', options: ['CSV', 'JSON'] }]
     if (text === 'clarify twice') questions.push({ question: 'Which fields?' })
@@ -95,7 +108,8 @@ const server = createServer(async (req, res) => {
   res.end('data: [DONE]\n\n')
 })
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-after(() => {
+after(async () => {
+  await shutdown()
   server.closeAllConnections()
   server.close()
   process.chdir(previous)
@@ -112,7 +126,7 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 }))
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
-const { prompt, answer, history, list, stop, catalog, runningFolders, previewFile } = await import('../bridge-dist/bridge/sessions.js')
+const { prompt, answer, history, list, stop, catalog, runningFolders, previewFile, shutdown } = await import('../bridge-dist/bridge/sessions.js')
 const { projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
   const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
@@ -131,9 +145,11 @@ test('standalone chats stream, accept attachments, and never receive local tools
   message.attachments.push({ name: 'note.txt', mime: 'text/plain', content: 'user-provided-note' })
   const events = []
   const named = Promise.withResolvers()
+  const suggested = Promise.withResolvers()
   await prompt(message, e => {
     events.push(e)
     if (e.type === 'title') named.resolve(e)
+    if (e.type === 'nextStep') suggested.resolve(e)
   })
   assert.deepEqual(await named.promise, { id: message.id, type: 'title', text: 'First request summary' })
   await assert.rejects(previewFile({ id: message.id, href: 'answer.txt', cwd: project }), /project session/)
@@ -143,6 +159,13 @@ test('standalone chats stream, accept attachments, and never receive local tools
   assert.equal(naming.tools?.length ?? 0, 0)
   assert.match(JSON.stringify(naming.messages.at(-1)), /summarize.*note\.txt/)
   assert.doesNotMatch(JSON.stringify(naming.messages), /context-marker|user-provided-note/)
+  const replyAt = history(message.id).lines.at(-1).timestamp
+  assert.deepEqual(await suggested.promise, { id: message.id, type: 'nextStep', text: 'Show me an example', replyAt })
+  const step = nextStepRequests[0]
+  assert.equal(step.model, 'tiny')
+  assert.equal(step.tools?.length ?? 0, 0)
+  assert.match(JSON.stringify(step.messages.at(-1)), /summarize.*Hello there!/)
+  assert.doesNotMatch(JSON.stringify(step.messages), /context-marker|user-provided-note/)
   assert.ok(events.some(e => e.type === 'delta' && e.text.includes('Hello')))
   assert.deepEqual(activeTools(), ['ask_user', ...web])
   const transcript = JSON.stringify(requests.at(-1).messages)
@@ -229,6 +252,23 @@ test('a slow project title does not block replies or lose a follow-up', { timeou
   assert.equal(await named.promise, 'First request summary')
   assert.equal((await list()).find(t => t.id === message.id).title, 'First request summary')
   assert.deepEqual(history(message.id).lines.map(l => l.text), ['slow title', 'Hello there!', 'next question', 'Hello there!'])
+})
+
+test('a slow next step never blocks a new prompt or replaces its suggestion', { timeout: 12000 }, async () => {
+  const message = input(project, 'slow next step')
+  const stale = []
+  await prompt(message, e => { if (e.type === 'nextStep') stale.push(e) })
+  await stepPending.promise
+  assert.deepEqual(runningFolders(), [])
+  const suggested = Promise.withResolvers()
+  await prompt({ ...message, text: 'please read' }, e => { if (e.type === 'nextStep') suggested.resolve(e) })
+  await stepCancelled.promise
+  const step = await suggested.promise
+  assert.deepEqual(stale, [])
+  assert.equal(step.replyAt, history(message.id).lines.at(-1).timestamp)
+  const context = JSON.stringify(nextStepRequests.at(-1).messages)
+  assert.match(context, /please read.*Hello there!/)
+  assert.doesNotMatch(context, /slow next step|context-marker|project-file-marker/)
 })
 
 test('a failed title request leaves the reply and session usable', { timeout: 12000 }, async () => {
@@ -529,9 +569,11 @@ test('steering is the default and takes priority over queued follow-ups after a 
   const events = []
   const ready = Promise.withResolvers()
   const start = requests.length
+  const suggested = Promise.withResolvers()
   const waiting = prompt(first, e => {
     events.push(e)
     if (e.type === 'delta') ready.resolve()
+    if (e.type === 'nextStep') suggested.resolve(e)
   })
   t.after(() => resumeRead.resolve())
   await ready.promise
@@ -542,6 +584,10 @@ test('steering is the default and takes priority over queued follow-ups after a 
   assert.deepEqual(events.findLast(e => e.type === 'queue'), { id: first.id, type: 'queue', steering: ['use this\n↳ hint.txt'], followUp: ['afterwards'] })
   resumeRead.resolve()
   assert.equal((await waiting).stopped, false)
+  await suggested.promise
+  const context = JSON.stringify(nextStepRequests.at(-1).messages)
+  assert.match(context, /afterwards/)
+  assert.doesNotMatch(context, /pause then read|hint-marker|use this/)
   const calls = requests.slice(start)
   assert.equal(calls.length, 3)
   assert.equal(calls[1].messages.at(-2).role, 'tool')

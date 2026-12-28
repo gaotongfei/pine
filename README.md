@@ -8,6 +8,10 @@ A compact macOS desktop client for Pi.
 
 Open **Pine.app** on macOS 13.5 or later (Apple Silicon or Intel). You don't need to install Node.js, npm or the Pi CLI. Pine looks for a compatible Pi SDK in Pi's managed installation (`~/.pi/agent/install`) and common global npm installations. If it can't use one, click **Install Pi for Pine**. The first download requires an internet connection.
 
+## Suggested next steps
+
+After Pi finishes a reply, Pine asks the same model for one short follow-up in the background. If a suggestion appears in the empty message box, press **Tab** to fill it in, then edit it or press **Enter** to send. You can also ignore it and type your own message.
+
 ## Clarifying questions
 
 When a missing detail would change the result, Pi can use `ask_user` to pause a chat or coding task. Click a suggested answer, type your own and press **Enter**, or **Skip** to continue without answering. **Esc** stops the run.
