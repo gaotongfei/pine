@@ -1,3 +1,5 @@
+import type { AuthPrompt, AuthType } from '@earendil-works/pi-ai'
+
 export type Folder = string | null
 
 // Keep the original Ask prefix so saved project chats stay read-only across reloads.
@@ -19,11 +21,38 @@ export interface Model {
   images: boolean
 }
 
+export interface AccountProvider {
+  id: string
+  name: string
+  oauth?: string
+  apiKey?: string
+  stored: boolean
+  status?: string
+}
+
+export interface AccountChange {
+  id: string
+  provider: string
+  method: AuthType | 'disconnect'
+}
+
+export interface LoginLink { index: number; label: string }
+export interface LoginUpdate {
+  type: 'login'
+  id: string
+  prompt?: AuthPrompt & { step: number }
+  browser?: LoginLink & { instructions?: string; code?: string }
+  info?: { message: string; links: LoginLink[] }
+  progress?: string
+}
+
 export interface Catalog {
   models: Model[]
+  providers: AccountProvider[]
   defaultModel?: string
   defaultLevel: string
   version: string
+  warning?: string
 }
 
 export type Line =
@@ -99,7 +128,11 @@ export interface GitAction {
 
 // The browser never receives provider credentials or Pi session file paths.
 export interface API {
-  catalog: [null, Catalog]
+  catalog: [null | 'background' | 'refresh', Catalog]
+  account: [AccountChange, boolean]
+  answerLogin: [{ id: string; step: number; value: string }, void]
+  openLoginLink: [{ id: string; index: number }, void]
+  cancelLogin: [string, void]
   list: [null, Thread[]]
   projects: [string[], Record<string, Project>]
   history: [{ id: string; version?: string }, History | null]

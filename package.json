@@ -12,6 +12,7 @@
     "bridge": "tsc -p tsconfig.bridge.json",
     "check": "npm run bridge && tsc --noEmit",
     "test": "npm run bridge && node --test tests/*.test.mjs",
+    "test:app": "codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Pine.app && cargo test --manifest-path src-tauri/Cargo.toml packaged -- --ignored",
     "tauri": "tauri"
   },
   "dependencies": {

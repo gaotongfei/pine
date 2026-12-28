@@ -5,6 +5,7 @@ import {
   ChevronRight, Files, Folder, GitBranch, LoaderCircle, MessageCircle, PanelLeft,
 } from 'lucide-react'
 import { isProjectChat, type Repository } from '../shared/protocol'
+import { ConnectAccount } from './Accounts'
 import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
@@ -18,15 +19,18 @@ import './styles.css'
 function App() {
   const [pinned, setPinned] = useState<string[]>(() => JSON.parse(localStorage.projects || '[]'))
   const pine = usePine(pinned)
-  const { task, sessions, openTask, newTask, setError, projectOf } = pine
+  const { task, sessions, openTask, newTask, setError, projectOf, runtime } = pine
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
-  const [dialog, setDialog] = useState<DialogName | { task: Task; tree: ArchiveWorktree }>()
+  const [dialog, setDialog] = useState<DialogName | 'connect' | { task: Task; tree: ArchiveWorktree }>()
   const [panel, showPanel] = useState<'changes' | 'git'>()
   const [git, setGit] = useState<{ cwd: string; repo: Repository | null }>()
   const repo = git?.cwd === cwd ? git.repo : undefined
   const [revision, setRevision] = useState(0)
   const running = sessions.filter(t => t.running)
+  const hasAccount = pine.catalog?.providers.some(p => p.status)
+  const canConnect = pine.catalog && !runtime.fatal && !running.length && !runtime.changing && !runtime.login
+  const connectAccount = () => setDialog(canConnect ? 'connect' : 'settings')
   const folders = [...new Set([...pinned, ...sessions.flatMap(t => t.cwd ? [t.cwd] : [])].map(projectOf))]
   const inFolder = running.filter(t => t.cwd === cwd).length
   const refresh = () => setRevision(r => r + 1)
@@ -36,7 +40,7 @@ function App() {
     showPanel(undefined)
   }, [cwd])
   useEffect(() => {
-    if (!cwd) return
+    if (!cwd || !runtime.status?.version || runtime.fatal) return
     const folder = cwd
     let stale = false
     function load() {
@@ -56,7 +60,7 @@ function App() {
       stale = true
       window.removeEventListener('focus', load)
     }
-  }, [cwd, revision, inFolder])
+  }, [cwd, revision, inFolder, runtime.status, runtime.fatal])
 
   useEffect(() => {
     try { localStorage.projects = JSON.stringify(pinned) }
@@ -162,16 +166,29 @@ function App() {
       </header>
       {(pine.error || pine.fatal) && <div className="banner">
         <span>{pine.fatal || pine.error}</span>
-        {pine.fatal ? <button className="btn" onClick={() => location.reload()}>Reload</button> :
+        {pine.fatal ? <button className="btn" onClick={() => setDialog('settings')}>Pi Runtime</button> :
           <Close onClick={() => setError('')}/>}
       </div>}
       <div className="work-area">
         <section className={'chat ' + (isDraft(task) ? 'empty' : '')}>
           {isDraft(task) ? <div className="intro">
             <div className="art"><PineMark size={52}/></div>
-            <h1>{cwd && !isProjectChat(task.id) ? 'What should we work on?' : 'What can I help with?'}</h1>
+            {runtime.status && !runtime.status.version ? <>
+              <h1>Set up Pi</h1>
+              <p>Pine needs Pi to run agents. Install a private copy without changing your command-line tools.</p>
+              <button className="btn solid" disabled={!!runtime.changing} onClick={() => runtime.change('install')}>
+                {runtime.changing ? <><LoaderCircle className="spin"/>Installing Pi…</> : 'Install Pi for Pine'}
+              </button>
+              {runtime.message && <p role="status">{runtime.message}</p>}
+            </> : pine.catalog && !pine.models.length && !pine.fatal ? <>
+              <h1>{hasAccount ? 'No chat models available' : 'Connect an AI account'}</h1>
+              <p>{hasAccount ? runtime.refreshing ? 'Checking for available models…' : 'Check your accounts or refresh models in Settings.'
+                : 'Sign in with a subscription or use an API key to start chatting.'}</p>
+              {hasAccount ? <button className="btn solid" onClick={() => setDialog('settings')}>Manage accounts</button> :
+                <button className="btn solid" disabled={!canConnect} onClick={connectAccount}>Choose provider</button>}
+            </> : <h1>{cwd && !isProjectChat(task.id) ? 'What should we work on?' : 'What can I help with?'}</h1>}
           </div> : <Transcript key={task.id} task={task}/>}
-          <Composer pine={pine} repo={repo} folders={folders} pick={() => pick(true)}/>
+          <Composer pine={pine} repo={repo} folders={folders} pick={() => pick(true)} connectAccount={connectAccount}/>
         </section>
         {panel && repo && cwd && <GitPanel key={panel} cwd={cwd} repo={repo} changes={panel === 'changes'}
           refresh={refresh} close={() => showPanel(undefined)} open={path => project(path, false, 'local')}
@@ -179,9 +196,10 @@ function App() {
       </div>
     </main>
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}
+    {dialog === 'connect' && <ConnectAccount pine={pine} close={() => setDialog(undefined)}/>}
     {typeof dialog === 'object' && <ArchiveDialog {...dialog} close={() => setDialog(undefined)}
       choose={(choice, remember) => archive(dialog.task, choice, remember)}/>}
-    {typeof dialog === 'string' && dialog !== 'settings' && <SearchDialog {...{ folders, pine }} mode={dialog} close={() => setDialog(undefined)}/>}
+    {typeof dialog === 'string' && dialog !== 'settings' && dialog !== 'connect' && <SearchDialog {...{ folders, pine }} mode={dialog} close={() => setDialog(undefined)}/>}
   </div>
 }
 

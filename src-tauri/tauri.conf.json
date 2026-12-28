@@ -32,8 +32,9 @@
     "active": true,
     "targets": ["app"],
     "category": "DeveloperTool",
-    "macOS": { "signingIdentity": "-" },
+    "macOS": { "minimumSystemVersion": "13.5", "signingIdentity": "-", "entitlements": "Entitlements.plist" },
     "icon": ["icons/icon.png", "icons/icon.icns"],
-    "resources": { "../bridge-dist/": "bridge/" }
+    "externalBin": ["binaries/pine-node"],
+    "resources": { "../bridge-dist/": "bridge/", "binaries/npm/": "npm/" }
   }
 }

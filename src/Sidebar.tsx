@@ -3,6 +3,7 @@ import {
   Archive, ArchiveRestore, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
   GitFork, LoaderCircle, MessageCircle, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
 } from 'lucide-react'
+import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
 import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type WorktreeChoice } from './sessionArchive'
@@ -117,7 +118,9 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
     </div>
     <div className="sidebar-footer">
       <PineMark size={19}/><strong>Pine</strong>
-      <button className="icon" title="Settings (⌘,)" onClick={() => showDialog('settings')}><Settings2/></button>
+      <button className="icon" title="Settings (⌘,)" onClick={() => showDialog('settings')}>
+        {pine.runtime.latest?.newer && pine.runtime.status?.version && <span className="unread" title="Pi update available"/>}<Settings2/>
+      </button>
     </div>
   </aside>
 }
@@ -203,7 +206,49 @@ export function ArchiveDialog({ task, tree, choose, close }: {
   </Dialog>
 }
 
+function PiRuntime({ pine }: { pine: Pine }) {
+  const r = pine.runtime
+  const { status, changing, latest } = r
+  const source = status?.source && { existing: 'Existing CLI', managed: 'Pine-managed', development: 'Development' }[status.source]
+  const running = pine.sessions.some(t => t.running)
+  const busy = !!changing || running || pine.loading || r.refreshing || !!r.login
+  const connected = !!status?.version && !r.fatal
+  const install = !connected || status.source !== 'managed' || latest?.newer
+  return <>
+    <div className="row"><PineMark size={18}/><strong>Pi Runtime</strong>
+      <span className="muted">{status?.version ? `${status.version} · ${source}` : 'Not connected'}</span>
+      {changing && <LoaderCircle className="spin push"/>}
+    </div>
+    <div className="row runtime-actions">
+      <span className="muted">Latest: {latest?.version ?? '—'}</span>
+      <button className="btn push" disabled={r.checking || !!changing} onClick={r.check}>
+        {r.checking ? 'Checking…' : 'Check for updates'}
+      </button>
+      {install && <button className="btn solid" disabled={busy} onClick={() => r.change('install')}>
+        {changing === 'install' ? 'Installing…' : !connected ? 'Install Pi' : status.source === 'managed' ? 'Update Pi' : 'Install for Pine'}
+      </button>}
+    </div>
+    {(r.fatal || status?.rollback) && <div className="row runtime-actions">
+      {r.fatal && <button className="btn" disabled={busy} onClick={() => r.change('start')}>Retry connection</button>}
+      {status?.rollback && <button className="btn push" disabled={busy} onClick={() => r.change('rollback')}>Roll back to {status.rollback}</button>}
+    </div>}
+    {running && <p>Wait for running agents to finish before changing Pi.</p>}
+    {status?.source === 'existing' && <p>Installing for Pine leaves your Pi CLI unchanged.</p>}
+    <button className="row notify" role="switch" aria-checked={r.automatic} onClick={r.toggleChecks}>
+      Check for Pi updates automatically<span className="toggle">{r.automatic && <Check/>}</span>
+    </button>
+    <div className="row runtime-actions">{pine.models.length} models
+      <button className="btn push" disabled={!connected || !!changing || r.refreshing || !!r.login} onClick={r.refreshModels}>
+        <RefreshCw className={r.refreshing ? 'spin' : ''}/>Refresh models
+      </button>
+      <button className="btn" disabled={!connected || !!changing || pine.loading} onClick={pine.refresh}>Refresh history</button>
+    </div>
+    {r.message && <p role="status">{r.message}</p>}
+  </>
+}
+
 export function Settings({ pine, close }: { pine: Pine; close: () => void }) {
+  const [connecting, setConnecting] = useState(false)
   const [enabled, set] = useState(localStorage.notifications !== 'off')
   const [worktree, setWorktree] = useState(readWorktreeChoice)
   const [error, setError] = useState('')
@@ -222,13 +267,12 @@ export function Settings({ pine, close }: { pine: Pine; close: () => void }) {
       set(!enabled)
     } catch (e) { setError(reason(e)) }
   }
+  if (connecting) return <ConnectAccount pine={pine} close={() => setConnecting(false)}/>
   return <Dialog label="Settings" close={close}>
     <div className="dialog-heading">Settings<Close onClick={close}/></div>
     <div className="settings">
-      <div className="row"><PineMark size={18}/>Pi SDK {pine.catalog?.version}<span className="muted">· {pine.models.length} models</span>
-        <button className="btn push" disabled={pine.loading} onClick={pine.refresh}><RefreshCw className={pine.loading ? 'spin' : ''}/>Refresh</button>
-      </div>
-      <p>Pine uses your local Pi models and credentials. Use Pi’s /login command to connect a provider.</p>
+      <Accounts pine={pine} connect={() => setConnecting(true)}/>
+      <PiRuntime pine={pine}/>
       <p>Agent settings and instructions live in <code>~/.pine/agent/</code>.</p>
       <button className="row notify" role="switch" aria-checked={enabled} onClick={toggle}><Bell/>Notify when background tasks finish
         <span className="toggle">{enabled && <Check/>}</span>
