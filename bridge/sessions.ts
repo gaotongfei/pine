@@ -4,6 +4,7 @@ import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, Ses
 import { ASK_USER, isProjectChat, type API, type Catalog, type Folder, type History, type Line, type Prompt, type Thread, type Update } from '../shared/protocol.js'
 import { accountProviders } from './accounts.js'
 import { prepareTaskWorktree } from './git.js'
+import { readFilePreview } from './links.js'
 import { agentDir, chatDir, sessionsDir } from './paths.js'
 import { createQuestions, questionGuidance } from './questions.js'
 import { ai, pi, sdkArgs } from './sdk.js'
@@ -71,6 +72,12 @@ export async function list(): Promise<Thread[]> {
     stored.set(thread.id, { path, cwd: thread.cwd })
     return thread
   })
+}
+
+export async function previewFile({ id, href }: API['previewFile'][0]) {
+  const cwd = stored.get(id)?.cwd
+  if (!cwd) throw new Error('File previews require a project session.')
+  return readFilePreview(cwd, href)
 }
 
 function open(id: string) {

@@ -112,7 +112,7 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 }))
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
-const { prompt, answer, history, list, stop, catalog, runningFolders } = await import('../bridge-dist/bridge/sessions.js')
+const { prompt, answer, history, list, stop, catalog, runningFolders, previewFile } = await import('../bridge-dist/bridge/sessions.js')
 const { projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
   const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
@@ -136,6 +136,7 @@ test('standalone chats stream, accept attachments, and never receive local tools
     if (e.type === 'title') named.resolve(e)
   })
   assert.deepEqual(await named.promise, { id: message.id, type: 'title', text: 'First request summary' })
+  await assert.rejects(previewFile({ id: message.id, href: 'answer.txt', cwd: project }), /project session/)
   assert.equal(titleRequests.length, 1)
   const naming = titleRequests[0]
   assert.equal(naming.model, 'tiny')
@@ -390,6 +391,8 @@ test('parallel tasks reuse their AI titles for unique worktrees and resume in th
   const [a, b] = await Promise.all([edit('one'), edit('two')])
   assert.deepEqual(activeTools(), coding)
   assert.notEqual(a.cwd, b.cwd)
+  assert.deepEqual((await previewFile({ id: a.id, href: 'answer.txt#L1', cwd: folder })).lines, ['one'])
+  await assert.rejects(previewFile({ id: a.id, href: join(b.cwd, 'answer.txt') }), /inside this project/)
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
   const repo = await repository(cwd)
   assert.equal(repo.branch, 'main')

@@ -1,10 +1,34 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle, MessageCircleQuestionMark, Terminal } from 'lucide-react'
-import Markdown from 'react-markdown'
+import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { fileLink, webLinkUrl } from '../shared/links'
 import { ASK_USER, type Line } from '../shared/protocol'
 import type { Task } from './usePine'
+import { request } from './bridge'
 import { CopyText, Diff, PineMark } from './common'
+
+const ProjectLinks = createContext<{ cwd: string; open: (href: string) => void } | null>(null)
+
+// Preserve local file: URLs and root-level name.ts:42 links only for our non-navigating renderer.
+function linkTransform(value: string, key: string) {
+  return defaultUrlTransform(value) || (key === 'href' && fileLink(value) ? value : '')
+}
+
+function MarkdownLink({ children, href }: ComponentProps<'a'>) {
+  const project = useContext(ProjectLinks)
+  const url = webLinkUrl(href)
+  const [failed, setFailed] = useState(false)
+  const open = url ? () => {
+    setFailed(false)
+    request('openWebLink', url).catch(() => setFailed(true))
+  } : href && project && fileLink(href, project.cwd) ? () => project.open(href) : undefined
+  return <span className="link" title={url ?? href}>
+    {open ? <button role="link" onClick={open}>{children}</button> : children}
+    {href && <CopyText text={href}/>}
+    {failed && <span className="error" role="alert">Could not open the browser. Copy the link instead.</span>}
+  </span>
+}
 
 function toolSummary(args: string) {
   try {
@@ -44,9 +68,9 @@ const Message = memo(function Message({ line, running }: { line: Line; running?:
   return <div className="answer">
     <PineMark size={19}/>
     <div className="markdown">
-      <Markdown remarkPlugins={[remarkGfm]} components={{
+      <Markdown remarkPlugins={[remarkGfm]} urlTransform={linkTransform} components={{
         // Never navigate the privileged webview or load remote tracking images.
-        a: ({ children, href }) => <span className="link" title={href}>{children}{href && <CopyText text={href}/>}</span>,
+        a: MarkdownLink,
         img: ({ alt }) => <span>{alt}</span>,
         pre: ({ children }) => <pre>{children}</pre>,
       }}>{line.text}</Markdown>
@@ -84,7 +108,8 @@ const Messages = memo(function Messages({ lines, running }: { lines: Line[]; run
     : <Message key={i} line={group}/>)
 })
 
-export function Transcript({ task }: { task: Task }) {
+export function Transcript({ task, openFile }: { task: Task; openFile: (href: string) => void }) {
+  const project = useMemo(() => task.cwd ? { cwd: task.cwd, open: openFile } : null, [task.cwd, openFile])
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   useLayoutEffect(() => {
@@ -97,8 +122,10 @@ export function Transcript({ task }: { task: Task }) {
   }}>
     <div className="conversation">
       {task.loading && <div className="hint"><LoaderCircle className="spin"/>Opening session…</div>}
-      {task.lines && <Messages lines={task.lines} running={!!task.running}/>}
-      {task.partial && <Message line={{ role: 'assistant', text: task.partial }}/>}
+      <ProjectLinks value={project}>
+        {task.lines && <Messages lines={task.lines} running={!!task.running}/>}
+        {task.partial && <Message line={{ role: 'assistant', text: task.partial }}/>}
+      </ProjectLinks>
       {task.running && !task.question && <div className="working" role="status"><LoaderCircle className="spin"/>{task.partial ? 'Responding' : task.running}…</div>}
       {task.error && task.error !== (task.lines?.at(-1) as { text?: string })?.text &&
         <p className="error">{task.error}</p>}

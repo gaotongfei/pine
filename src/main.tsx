@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
   ChevronRight, Files, Folder, GitBranch, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft,
 } from 'lucide-react'
-import { isProjectChat, type Repository } from '../shared/protocol'
+import { isProjectChat, type API, type Repository } from '../shared/protocol'
 import { ConnectAccount } from './Accounts'
 import { request } from './bridge'
 import { Close, PineMark } from './common'
@@ -23,7 +23,13 @@ function App() {
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
   const [dialog, setDialog] = useState<DialogName | 'connect' | { task: Task; tree: ArchiveWorktree }>()
-  const [panel, showPanel] = useState<'changes' | 'git'>()
+  const [panel, showPanel] = useState<'changes' | 'file' | 'git'>()
+  const [file, setFile] = useState<API['previewFile'][0]>()
+  const openFile = useCallback((href: string) => {
+    setFile({ id: task.id, href })
+    showPanel('file')
+  }, [task.id])
+  const filesOpen = panel === 'changes' || panel === 'file'
   const [git, setGit] = useState<{ cwd: string; repo: Repository | null }>()
   const repo = git?.cwd === cwd ? git.repo : undefined
   const [revision, setRevision] = useState(0)
@@ -104,10 +110,10 @@ function App() {
       if (path) project(path, moveDraft)
     } catch (e) { setError(reason(e)) }
   }
-  function togglePanel(next: typeof panel) {
+  function togglePanel(next: 'changes' | 'git') {
     if (!repo) return
     refresh()
-    showPanel(next === panel ? undefined : next)
+    showPanel(next === panel || (next === 'changes' && filesOpen) ? undefined : next)
   }
 
   useEffect(() => {
@@ -159,7 +165,7 @@ function App() {
             {repo.branches.includes(repo.branch) && <PullRequestLink key={`${repo.root}:${repo.branch}`} repo={repo} onError={setError}/>}
             <button className={'pick ' + (panel === 'git' ? 'selected' : '')}
               title="Branches and worktrees" onClick={() => togglePanel('git')}><GitBranch/><span className="truncate">{repo.branch}</span></button>
-            <button className={'icon changes ' + (panel === 'changes' ? 'selected' : '')}
+            <button className={'icon changes ' + (filesOpen ? 'selected' : '')}
               title="Review changes (⌘⇧D)" onClick={() => togglePanel('changes')}>
               <Files/>{repo.changes.length > 0 && <small>{repo.changes.length}</small>}
             </button>
@@ -189,10 +195,11 @@ function App() {
               {hasAccount ? <button className="btn solid" onClick={() => setDialog('settings')}>Manage accounts</button> :
                 <button className="btn solid" disabled={!canConnect} onClick={connectAccount}>Choose provider</button>}
             </> : <h1>{cwd && !isProjectChat(task.id) ? 'What should we work on?' : 'What can I help with?'}</h1>}
-          </div> : <Transcript key={task.id} task={task}/>}
+          </div> : <Transcript key={task.id} task={task} openFile={openFile}/>}
           <Composer pine={pine} repo={repo} folders={folders} pick={() => pick(true)} connectAccount={connectAccount}/>
         </section>
-        {panel && repo && cwd && <GitPanel key={panel} cwd={cwd} repo={repo} changes={panel === 'changes'}
+        {panel && cwd && (repo || panel === 'file') && <GitPanel key={filesOpen ? task.id : 'git'} cwd={cwd} repo={repo}
+          view={panel} select={showPanel} file={file?.id === task.id ? file : undefined}
           refresh={refresh} close={() => showPanel(undefined)} open={path => project(path, false, 'local')}
           removed={removed}/>}
       </div>

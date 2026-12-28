@@ -3,9 +3,10 @@ import {
   ArrowUpRight, Check, ChevronRight, GitBranch, GitFork, GitMerge, GitPullRequest, GitPullRequestClosed,
   GitPullRequestCreate, GitPullRequestDraft, LoaderCircle, Plus, RefreshCw, Trash2,
 } from 'lucide-react'
-import type { Change, GitAction, PullRequestAction, Repository } from '../shared/protocol'
+import type { API, Change, GitAction, PullRequestAction, Repository } from '../shared/protocol'
 import { request } from './bridge'
 import { Close, Diff } from './common'
+import { FileViewer } from './FileViewer'
 import { reason } from './usePine'
 
 const pullIcons = {
@@ -60,17 +61,20 @@ function FileDiff({ file, cwd }: { file: Change; cwd: string }) {
 }
 
 type Props = {
-  cwd: string; repo: Repository; changes: boolean
+  cwd: string; repo?: Repository | null; view: 'changes' | 'file' | 'git'
+  select: (view: 'changes' | 'file') => void; file?: API['previewFile'][0]
   refresh: () => void; close: () => void; open: (path: string) => void; removed: (path: string) => void
 }
 
-export function GitPanel({ cwd, repo, changes, refresh, close, open, removed }: Props) {
+export function GitPanel({ cwd, repo, view, select, file, refresh, close, open, removed }: Props) {
+  const [revision, reloadFile] = useState(0)
   const [form, setForm] = useState<'create' | 'addTree'>()
   const [value, setValue] = useState('')
   const [confirm, setConfirm] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function run(action: GitAction['action'], value: string) {
+    if (!repo) return
     setError('')
     setBusy(true)
     try {
@@ -91,13 +95,21 @@ export function GitPanel({ cwd, repo, changes, refresh, close, open, removed }: 
   }
   return <aside className="git-panel">
     <div className="panel-header">
-      <strong>{changes ? 'Changes' : 'Branches & worktrees'}</strong>
+      {view === 'git' ? <strong>Branches & worktrees</strong> : repo ?
+        <div className="file-tabs" role="group" aria-label="File view">
+          <button aria-pressed={view === 'changes'} onClick={() => select('changes')}>Changes</button>
+          <button aria-pressed={view === 'file'} onClick={() => select('file')}>File</button>
+        </div> : <strong>File</strong>}
       {busy && <LoaderCircle className="spin"/>}
-      <button className="icon push" title="Refresh Git" onClick={refresh}><RefreshCw/></button>
+      {view === 'file' ? <button className="icon push" title="Refresh file" disabled={!file}
+        onClick={() => reloadFile(n => n + 1)}><RefreshCw/></button> :
+        <button className="icon push" title="Refresh Git" onClick={refresh}><RefreshCw/></button>}
       <Close onClick={close}/>
     </div>
-    <div className="panel-body">
-      {changes ? <>
+    {view === 'file' && (file ? <FileViewer key={revision} file={file}/> :
+      <div className="hint">Select a file link in a reply to preview it here.</div>)}
+    {repo && <div className="panel-body" hidden={view === 'file'}>
+      {view !== 'git' ? <>
         <div className="hint">{repo.changes.length ? 'All uncommitted changes in this worktree' : 'Working tree clean'}</div>
         {repo.changes.map(file => <FileDiff key={file.path} file={file} cwd={cwd}/>)}
       </> : <>
@@ -136,6 +148,6 @@ export function GitPanel({ cwd, repo, changes, refresh, close, open, removed }: 
         </div>}
         {error && <p className="error">{error}</p>}
       </>}
-    </div>
+    </div>}
   </aside>
 }

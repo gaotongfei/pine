@@ -5,6 +5,14 @@ export type Folder = string | null
 // Keep the original Ask prefix so saved project chats stay read-only across reloads.
 export const isProjectChat = (id: string) => id.startsWith('pine-ask-')
 
+export interface FilePreview {
+  path: string
+  line?: number
+  firstLine: number
+  totalLines: number
+  lines: string[]
+}
+
 export interface Thread {
   id: string
   cwd: Folder
@@ -148,6 +156,8 @@ export interface API {
   list: [null, Thread[]]
   projects: [string[], Record<string, Project>]
   history: [{ id: string; version?: string }, History | null]
+  openWebLink: [string, void]
+  previewFile: [{ id: string; href: string }, FilePreview]
   // Additional sends acknowledge with null. Only the original request completes the run.
   prompt: [Prompt, { stopped: boolean; title?: string; version?: string } | null]
   answer: [{ id: string; requestId: string; text: string | null }, void] // null skips without answering.
