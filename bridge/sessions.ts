@@ -62,8 +62,9 @@ export async function catalog(mode: 'background' | 'refresh' | null = null): Pro
 
 export async function list(): Promise<Thread[]> {
   const entries = await new Promise<(Thread & { path: string })[]>((resolve, reject) => {
-    const worker = fork(new URL('./index-worker.js', import.meta.url), [...sdkArgs, sessionDir()], {
+    const worker = fork(new URL('./index-worker.js', import.meta.url), sdkArgs, {
       execPath: process.execPath, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: { ...process.env, PINE_INDEX_SESSION_DIR: sessionDir() },
     })
     worker.once('message', rows => resolve(rows as (Thread & { path: string })[]))
     worker.once('error', reject)

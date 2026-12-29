@@ -1,7 +1,7 @@
 import { pineSessionKind, type Thread } from '../shared/protocol.js'
 import { pi } from './sdk.js'
 
-const sessionDir = process.argv[4]
+const sessionDir = process.env.PINE_INDEX_SESSION_DIR
 if (!sessionDir) throw new Error('Missing Pine session directory.')
 // Pi's listAll builds full searchable transcripts. Keep those temporary
 // allocations off the agent event loop and release the heap after indexing.
