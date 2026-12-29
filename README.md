@@ -8,6 +8,12 @@ A compact macOS desktop client for Pi.
 
 Open **Pine.app** on macOS 13.5 or later (Apple Silicon or Intel). You don't need to install Node.js, npm or the Pi CLI. Pine looks for a compatible Pi SDK in Pi's managed installation (`~/.pi/agent/install`) and common global npm installations. If it can't use one, click **Install Pi for Pine**. The first download requires an internet connection.
 
+## Removing a project
+
+Hover over a project in the sidebar and click **Remove project from Pine**. Pine unpins the project and archives its tasks and project chats. It never deletes files, branches, or worktrees, even if you normally delete worktrees when archiving a session. Finish or stop running tasks and send or clear unsent drafts first.
+
+To restore a session, reopen the folder with **⌘O**, expand the project, and choose **Archived sessions**.
+
 ## Suggested next steps
 
 After Pi finishes a reply, Pine asks the same model for one short follow-up in the background. If a suggestion appears in the empty message box, press **Tab** to fill it in, then edit it or press **Enter** to send. You can also ignore it and type your own message.
