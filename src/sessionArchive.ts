@@ -1,10 +1,13 @@
 import type { Folder, Project } from '../shared/protocol'
-import type { Task } from './usePine'
+import type { request as bridgeRequest } from './bridge'
+import type { Pine, Task } from './usePine'
 
-const storageKey = 'pine.archivedSessions'
 const starredKey = 'pine.starredSessions'
 const removedKey = 'pine.removedProjects'
 const worktreeKey = 'pine.worktreeOnArchive'
+const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
+
+export const canArchive = (task: Task) => task.updated !== 0 && !task.running && !task.question && !task.draft && !task.files?.length
 
 export type WorktreeChoice = 'ask' | 'keep' | 'delete'
 export type ArchiveWorktree = { root: string; path: string; branch: string }
@@ -41,25 +44,56 @@ function readSet(key: string): Set<string> {
   return new Set()
 }
 
-export const readArchive = () => readSet(storageKey)
 export const readStarred = () => readSet(starredKey)
 export const readRemovedProjects = () => readSet(removedKey)
 
-function updateSet(key: string, ids: ReadonlySet<string>, id: string, include: boolean) {
+export function toggleStar(ids: ReadonlySet<string>, id: string) {
   const next = new Set(ids)
-  if (include) next.add(id)
-  else next.delete(id)
-  if (next.size) localStorage.setItem(key, JSON.stringify([...next]))
-  else localStorage.removeItem(key)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  if (next.size) localStorage.setItem(starredKey, JSON.stringify([...next]))
+  else localStorage.removeItem(starredKey)
   return next
 }
 
-export function updateArchive(ids: ReadonlySet<string>, id: string, archived: boolean) {
-  return updateSet(storageKey, ids, id, archived)
+export function createSessionArchive(request: typeof bridgeRequest, apply: (ids: Set<string>) => void, error: (message: string) => void) {
+  // Serialize requests, not just replies: a focus read must not race a pending write.
+  let pending: Promise<Set<string> | undefined> = Promise.resolve(undefined)
+  function run(action: string, operation: () => Promise<string[]>) {
+    pending = pending.then(async () => {
+      try {
+        const ids = new Set(await operation())
+        apply(ids)
+        return ids
+      } catch (e) {
+        error(`Could not ${action} archived sessions: ${reason(e)}`)
+      }
+    })
+    return pending
+  }
+  return {
+    refresh: () => run('load', () => request('readArchive', null)),
+    update: (id: string, archived: boolean) => run('update', () => request('updateArchive', { id, archived })),
+    merge: (ids: string[]) => run('update', () => request('updateArchive', { merge: ids })),
+  }
 }
 
-export function toggleStar(ids: ReadonlySet<string>, id: string) {
-  return updateSet(starredKey, ids, id, !ids.has(id))
+export async function archiveSession(pine: Pick<Pine, 'setArchived' | 'archiveTree' | 'setError'>, task: Task,
+  tree: ArchiveWorktree | undefined, choice: WorktreeChoice, remember: boolean, remove: (tree: ArchiveWorktree) => void) {
+  const saved = await pine.setArchived(task, true)
+  if (!saved?.has(task.id) || !tree) return
+  if (remember) {
+    try { writeWorktreeChoice(choice) }
+    catch (e) { pine.setError('Could not save your worktree preference: ' + reason(e)) }
+  }
+  if (choice !== 'delete') return
+  // Another instance may have restored a sibling in this checkout since confirmation.
+  const current = pine.archiveTree(task, saved)
+  if (current?.path !== tree.path || current.branch !== tree.branch || current.root !== tree.root) {
+    pine.setError('Session archived. The worktree changed and was not deleted.')
+    return
+  }
+  remove(tree)
 }
 
 export function projectRemoval(root: string, pinned: string[], history: ReturnType<typeof sessionLists>, projectOf: (cwd: string) => string) {
@@ -78,36 +112,38 @@ export function projectRemoval(root: string, pinned: string[], history: ReturnTy
 export type ProjectRemoval = ReturnType<typeof projectRemoval>
 
 // Project removal only changes Pine's lists, never the worktrees or transcripts.
-export function saveProjectRemoval(plan: ProjectRemoval, archived: ReadonlySet<string>, removed: ReadonlySet<string>) {
+export async function saveProjectRemoval(plan: ProjectRemoval, removed: ReadonlySet<string>, merge: ReturnType<typeof createSessionArchive>['merge']) {
   if (plan.blocked) throw new Error(plan.blocked)
-  const ids = new Set([...archived, ...plan.ids])
   const roots = new Set(removed)
   if (plan.ids.length || plan.hasArchive) roots.add(plan.root)
-  // Keep pins and archive visibility in sync if storage fills up mid-update.
+  // Stage local preferences first so a failed write never requires undoing another build's archive changes.
   const written = new Map<string, string | null>()
+  let saved = false
   try {
-    for (const [key, values] of [['projects', plan.pinned], [removedKey, [...roots]], [storageKey, [...ids]]] as const) {
+    for (const [key, values] of [['projects', plan.pinned], [removedKey, [...roots]]] as const) {
       const before = localStorage.getItem(key)
       const after = JSON.stringify(values)
       if (before === after) continue
       localStorage.setItem(key, after)
       written.set(key, before)
     }
-  } catch (e) {
-    for (const [key, value] of [...written].reverse()) {
+    if (plan.ids.length && !await merge(plan.ids)) return
+    saved = true
+    return roots
+  } finally {
+    if (!saved) for (const [key, value] of [...written].reverse()) {
       if (value === null) localStorage.removeItem(key)
       else localStorage.setItem(key, value)
     }
-    throw e
   }
-  return { ids, roots }
 }
 
 export function sessionLists(tasks: Record<string, Task>, ids: ReadonlySet<string>) {
   const sessions: Task[] = []
   const archived: Task[] = []
   for (const task of Object.values(tasks).sort((a, b) => b.updated - a.updated)) {
-    if (ids.has(task.id)) archived.push(task)
+    // An archive from another build must not hide local drafts or running tasks.
+    if (ids.has(task.id) && canArchive(task)) archived.push(task)
     else if (task.updated === 0) sessions.unshift(task) // Drafts arrive in creation order, oldest first.
     else sessions.push(task)
   }

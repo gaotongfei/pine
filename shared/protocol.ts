@@ -159,6 +159,8 @@ export interface API {
   openLoginLink: [{ id: string; index: number }, void]
   cancelLogin: [string, void]
   list: [null, Thread[]]
+  readArchive: [null, string[]]
+  updateArchive: [{ id: string; archived: boolean } | { merge: string[] }, string[]]
   projects: [string[], Record<string, Project>]
   history: [{ id: string; version?: string }, History | null]
   openWebLink: [string, void]
