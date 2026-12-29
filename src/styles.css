@@ -230,12 +230,12 @@ h1 { font-size: clamp(22px, 4.3cqw, 28px); line-height: 1.24; font-weight: 540; 
 .clarified { white-space: pre-wrap }
 .clarified + .user-message { margin-top: 12px }
 .markdown { flex: 1; min-width: 0 }
-.copy { opacity: 0; color: var(--dim); width: 24px; min-width: 24px; height: 24px }
-.copy svg { width: 13px; height: 13px }
+.copy, .link .icon { opacity: 0; color: var(--dim); width: 24px; min-width: 24px; height: 24px }
+.copy svg, .link .icon svg { width: 13px; height: 13px }
 .answer:hover .copy, .user-message:hover .copy, .copy:focus-visible { opacity: 1 }
 .markdown > .copy { margin: 3px 0 0 -4px }
 .link [role=link] { display: inline; text-align: inherit; color: var(--mint); text-decoration: underline; text-underline-offset: .15em }
-.link .copy { opacity: .8; vertical-align: middle }
+.link .icon { opacity: .8; vertical-align: middle }
 .markdown > :first-child { margin-top: 0 }
 .markdown :is(p, ol, ul, pre, blockquote) { margin: 0 0 .85em }
 .markdown :is(p, ol, ul, pre, blockquote):nth-last-child(2) { margin-bottom: 0 }
@@ -344,7 +344,9 @@ p[role=status] { overflow-wrap: anywhere; max-height: 80px; overflow: auto; user
 .file-tabs button[aria-pressed=true] { background: var(--active); color: var(--strong) }
 .file-caption, .file-status { display: flex; align-items: center; padding: 10px 15px; color: var(--sub); font-size: 12px }
 .file-caption { border-bottom: 1px solid var(--edge); user-select: text; -webkit-user-select: text }
-.file-status { border-top: 1px solid var(--edge); font-size: 11px }
+.file-unavailable { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 16px; color: var(--sub); font-size: 12px; line-height: 1.5 }
+.file-status { border-top: 1px solid var(--edge); font-size: 11px; justify-content: space-between; gap: 8px; flex-wrap: wrap }
+.file-status .error { width: 100% }
 .file-source { flex: 1; overflow: auto; margin: 0; padding: 8px 0; background: var(--side); font-size: 12px; line-height: 1.65; tab-size: 4; user-select: text; -webkit-user-select: text }
 .file-source code { display: block; width: max-content; min-width: 100% }
 .file-source span { display: block; padding-right: 12px }

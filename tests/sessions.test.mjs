@@ -136,7 +136,8 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 }))
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
-const { prompt, answer, history, list, stop, catalog, runningFolders, previewFile, shutdown } = await import('../bridge-dist/bridge/sessions.js')
+const { prompt, answer, history, list, stop, catalog, runningFolders, previewFile, openHtmlFile, revealFile, shutdown } =
+  await import('../bridge-dist/bridge/sessions.js')
 const { prepareTaskWorktree, projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
   const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
@@ -163,6 +164,8 @@ test('standalone chats stream, accept attachments, and never receive local tools
   })
   assert.deepEqual(await named.promise, { id: message.id, type: 'title', text: 'First request summary' })
   await assert.rejects(previewFile({ id: message.id, href: 'answer.txt', cwd: project }), /project session/)
+  await assert.rejects(openHtmlFile({ id: message.id, href: 'index.html', cwd: project }), /project session/)
+  await assert.rejects(revealFile({ id: message.id, href: 'answer.txt', cwd: project }), /project session/)
   assert.equal(titleRequests.length, 1)
   const naming = titleRequests[0]
   assert.equal(naming.model, 'tiny')
