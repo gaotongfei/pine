@@ -147,9 +147,9 @@ function App() {
     {sidebar && <Sidebar {...history} pine={pine} archive={archive} pick={() => pick()} collapse={() => showSidebar(false)}
       showDialog={setDialog}/>}
     <main>
-      <header data-tauri-drag-region>
+      <header data-tauri-drag-region="deep">
         {!sidebar && <button className="icon" title="Show sidebar (⌘B)" onClick={() => showSidebar(true)}><PanelLeft/></button>}
-        <div className="crumbs" data-tauri-drag-region>
+        <div className="crumbs">
           {cwd ? <>
             <Folder/><span className="truncate" title={cwd}>{nameOf(projectOf(cwd))}</span>
             <WorktreeTag tree={pine.worktreeOf(task)}/><ChevronRight/>
