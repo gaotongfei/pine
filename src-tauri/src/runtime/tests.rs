@@ -159,8 +159,10 @@ fn upgrade_and_rollback_restart_bridge_preserving_pi_data() {
            import { SessionManager as Base } from '@earendil-works/pi-coding-agent'
            export const VERSION = '99.0.0'
            export class SessionManager extends Base {
-             static async listAll() {
-               return [{ id: 'new-worker', path: '/fixture', cwd: '/', modified: new Date() }]
+             static async listAll(dir) {
+               if (!dir) throw new Error('Unexpected scan of Pi CLI history')
+               return [{ id: 'pine-task-' + crypto.randomUUID(), name: 'new-worker',
+                 path: '/fixture', cwd: '/', modified: new Date() }]
              }
            }"#,
     )
@@ -177,7 +179,7 @@ fn upgrade_and_rollback_restart_bridge_preserving_pi_data() {
     let upgrade = run(Action::Start, vec![(Source::Existing, newer)]);
     assert_eq!(upgrade.rollback, original.version);
     assert_eq!(request(&bridge, &replies, "catalog")["version"], "99.0.0");
-    assert_eq!(request(&bridge, &replies, "list")[0]["id"], "new-worker");
+    assert_eq!(request(&bridge, &replies, "list")[0]["title"], "new-worker");
     let restored = run(Action::Rollback, vec![]);
     assert_eq!(restored.version, original.version);
     assert_eq!(request(&bridge, &replies, "list"), json!([]));

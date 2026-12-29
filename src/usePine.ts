@@ -34,7 +34,7 @@ export const canArchive = (task: Task) => !isDraft(task) && !task.running && !ta
 function fresh(cwd: Folder, workspace?: Workspace): Task {
   const prefix = cwd === null ? 'pine-chat-' : workspace === 'chat' ? 'pine-ask-' : 'pine-task-'
   return {
-    id: prefix + crypto.randomUUID(), cwd, workspace, updated: 0, pine: true,
+    id: prefix + crypto.randomUUID(), cwd, workspace, updated: 0,
     title: cwd === null || workspace === 'chat' ? 'New chat' : 'New task', lines: [],
   }
 }

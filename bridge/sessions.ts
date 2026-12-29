@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { fork } from 'node:child_process'
 import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
-import { ASK_USER, isProjectChat, type API, type Catalog, type Folder, type History, type Line, type Prompt, type Thread, type Update } from '../shared/protocol.js'
+import { ASK_USER, isProjectChat, pineSessionKind, type API, type Catalog, type Folder, type History, type Line, type Prompt, type Thread, type Update } from '../shared/protocol.js'
 import { accountProviders } from './accounts.js'
 import { prepareTaskWorktree } from './git.js'
 import { readFilePreview } from './links.js'
@@ -62,8 +62,9 @@ export async function catalog(mode: 'background' | 'refresh' | null = null): Pro
 
 export async function list(): Promise<Thread[]> {
   const entries = await new Promise<(Thread & { path: string })[]>((resolve, reject) => {
-    const worker = fork(new URL('./index-worker.js', import.meta.url), [...sdkArgs, sessionDir()], {
+    const worker = fork(new URL('./index-worker.js', import.meta.url), sdkArgs, {
       execPath: process.execPath, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      env: { ...process.env, PINE_INDEX_SESSION_DIR: sessionDir() },
     })
     worker.once('message', rows => resolve(rows as (Thread & { path: string })[]))
     worker.once('error', reject)
@@ -83,9 +84,9 @@ export async function previewFile({ id, href }: API['previewFile'][0]) {
 
 function open(id: string) {
   const entry = stored.get(id)
-  if (!entry || !existsSync(entry.path)) throw new Error('Session no longer exists. Refresh Pi history.')
+  if (!entry || !existsSync(entry.path)) throw new Error('Session no longer exists. Refresh history.')
   const manager = pi.SessionManager.open(entry.path)
-  if (manager.getSessionId() !== id) throw new Error('Session file changed. Refresh Pi history.')
+  if (manager.getSessionId() !== id) throw new Error('Session file changed. Refresh history.')
   return manager
 }
 
@@ -140,7 +141,7 @@ function fileVersion(path: string) {
 
 export function history(id: string, version?: string): History | null {
   const entry = stored.get(id)
-  if (!entry) throw new Error('Session not found. Refresh Pi history.')
+  if (!entry) throw new Error('Session not found. Refresh history.')
   // Read the stamp first: an append during parsing must trigger another read.
   const current = fileVersion(entry.path)
   if (current === version) return null
@@ -199,8 +200,8 @@ function projectSettings(cwd: string) {
 }
 
 function validateNewId(id: string, folder: Folder) {
-  const prefix = folder === null ? 'pine-chat-' : isProjectChat(id) ? 'pine-ask-' : 'pine-task-'
-  if (!id.startsWith(prefix) || !/^[\da-f-]{36}$/.test(id.slice(prefix.length))) {
+  const kind = pineSessionKind(id)
+  if (!kind || (kind === 'chat') !== (folder === null)) {
     throw new Error('Invalid Pine session ID')
   }
 }
@@ -210,7 +211,6 @@ function managerFor(id: string, folder: Folder) {
   if (storedSession) {
     if (storedSession.cwd !== folder) throw new Error('Cannot change an existing session’s folder.')
     if (existsSync(storedSession.path)) return { manager: open(id), created: false }
-    if (!id.startsWith('pine-')) throw new Error('Session file not found')
   }
   validateNewId(id, folder)
   const manager = pi.SessionManager.create(folder ?? chatDir, sessionDir(), { id })

@@ -11,7 +11,7 @@ import { Close, PineMark } from './common'
 import { Composer } from './Composer'
 import { GitPanel, PullRequestLink } from './GitPanel'
 import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree } from './sessionArchive'
-import { ArchiveDialog, Origin, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
+import { ArchiveDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
 import { isDraft, nameOf, reason, usePine, type Task, type Workspace } from './usePine'
 import './styles.css'
@@ -151,8 +151,7 @@ function App() {
             <WorktreeTag tree={pine.worktreeOf(task)}/><ChevronRight/>
           </> : <MessageCircle/>}
           <strong className="truncate">{task.title}</strong>
-          {isProjectChat(task.id) && <span className="origin">Chat · read only</span>}
-          <Origin task={task}/>
+          {isProjectChat(task.id) && <span className="chat-tag">Chat</span>}
         </div>
         {repo && <div className="header-actions">
           {repo.branches.includes(repo.branch) && <PullRequestLink key={`${repo.root}:${repo.branch}`} repo={repo} onError={setError}/>}

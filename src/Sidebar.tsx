@@ -20,11 +20,6 @@ function ago(date: number) {
   return Math.floor(mins / 1440) + 'd'
 }
 
-export function Origin({ task }: { task: Task }) {
-  if (!task.pine || isDraft(task)) return null
-  return <span className="origin" title="Created in Pine">Pine</span>
-}
-
 export function WorktreeTag({ tree }: { tree: ReturnType<Pine['worktreeOf']> }) {
   return tree ? <span className="worktree-tag truncate" title={`${tree.label}\n${tree.path}`}>{tree.label}</span> : null
 }
@@ -58,9 +53,8 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
   function row(t: Task) {
     const active = task.id === t.id
     const draft = isDraft(t)
-    const tooltip = t.pine && !draft ? `${t.title}\nCreated in Pine` : t.title
     return <div className="task-row" key={t.id}>
-      <button ref={active ? activeRow : undefined} title={tooltip}
+      <button ref={active ? activeRow : undefined} title={t.title}
         className={'nav task ' + (active ? 'active' : '')} onClick={() => openTask(t)}>
         <TaskIcon t={t}/><span className="truncate">{draft && t.draft ? t.draft : t.title}</span>
         <WorktreeTag tree={worktreeOf(t)}/>
@@ -90,7 +84,7 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
         <button className="icon" title="Open project folder (⌘O)" aria-label="Open project folder" onClick={pick}><FolderPlus/></button>
       </div>
       {!folders.length && !pine.loading && <button className="nav muted" onClick={pick}><Plus/>Open project</button>}
-      {pine.loading && !folders.length && <div className="hint"><LoaderCircle className="spin"/>Loading Pi history</div>}
+      {pine.loading && !folders.length && <div className="hint"><LoaderCircle className="spin"/>Loading history</div>}
       {visible.map((folder, i) => {
         const children = sessions.filter(t => folderOf(t) === folder)
         const running = children.find(t => t.question) ?? children.find(t => t.running)
@@ -140,7 +134,7 @@ export function SearchDialog({ mode, folders, pine, close }: {
   const q = query.trim().toLowerCase()
   const sessions = (archive ? pine.archived : pine.sessions).filter(t => {
     if (q === 'is:running') return !!t.running
-    return (!isDraft(t) || t.draft) && [t.title, t.draft, t.cwd, t.cwd && pine.projectOf(t.cwd), t.pine ? 'pine' : 'pi'].join(' ').toLowerCase().includes(q)
+    return (!isDraft(t) || t.draft) && [t.title, t.draft, t.cwd, t.cwd && pine.projectOf(t.cwd)].join(' ').toLowerCase().includes(q)
   })
   const projects = archive ? [] : folders.filter(f => f.toLowerCase().includes(q))
   const entries = [...sessions, ...projects]
@@ -176,7 +170,7 @@ export function SearchDialog({ mode, folders, pine, close }: {
           ref={index === i ? activeRow : undefined} onClick={() => choose(item)}>
           {folder ? <Folder/> : <TaskIcon t={item}/>}
           <span className="truncate">{folder ? 'New task in ' + nameOf(item) : item.title}</span>
-          {!folder && <><WorktreeTag tree={pine.worktreeOf(item)}/><Origin task={item}/></>}
+          {!folder && <WorktreeTag tree={pine.worktreeOf(item)}/>}
           <small className="truncate">{folder ? item : item.cwd ? nameOf(pine.projectOf(item.cwd)) : 'Chat'}</small>
           {archive && <span className="row restore"><ArchiveRestore/>Restore</span>}
         </button>
