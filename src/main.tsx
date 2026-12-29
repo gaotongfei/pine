@@ -10,7 +10,7 @@ import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
 import { GitPanel, PullRequestLink } from './GitPanel'
-import { readWorktreeChoice, sidebarHistory, writeWorktreeChoice, type ArchiveWorktree } from './sessionArchive'
+import { archiveSession, readWorktreeChoice, sidebarHistory, type ArchiveWorktree } from './sessionArchive'
 import { ArchiveDialog, RemoveProjectDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
 import { isDraft, nameOf, reason, usePine, type Task, type Workspace } from './usePine'
@@ -85,23 +85,15 @@ function App() {
     pine.worktreeRemoved(path)
   }
   function archive(t: Task, choice = readWorktreeChoice(), remember = false) {
-    const tree = pine.archiveTree(t)
+    const tree = pendingArchive?.tree ?? pine.archiveTree(t)
     if (tree && choice === 'ask') {
       setDialog({ task: t, tree })
       return
     }
     setDialog(undefined)
-    // Never remove files unless the session was successfully archived first.
-    if (!pine.setArchived(t, true) || !tree) return
-    if (remember) {
-      try { writeWorktreeChoice(choice) }
-      catch (e) { setError('Could not save your worktree preference: ' + reason(e)) }
-    }
-    if (choice !== 'delete') return
-    if (pendingArchive && (pendingArchive.tree.path !== tree.path || pendingArchive.tree.branch !== tree.branch)) {
-      setError('Session archived. The worktree changed and was not deleted.')
-      return
-    }
+    void archiveSession(pine, t, tree, choice, remember, deleteWorktree)
+  }
+  function deleteWorktree(tree: ArchiveWorktree) {
     void request('manage', { cwd: tree.root, action: 'removeTree', value: tree.path, expectedBranch: tree.branch })
       .then(() => { removed(tree.path); refresh() })
       .catch(e => setError(`Session archived. Could not delete worktree “${tree.branch}”: ${reason(e)}`))
@@ -204,8 +196,8 @@ function App() {
     </main>
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}
     {dialog === 'connect' && <ConnectAccount pine={pine} close={() => setDialog(undefined)}/>}
-    {removal && <RemoveProjectDialog plan={removal} close={() => setDialog(undefined)} remove={() => {
-      if (pine.removeProject(removal)) setPinned(removal.pinned)
+    {removal && <RemoveProjectDialog plan={removal} close={() => setDialog(undefined)} remove={async () => {
+      if (await pine.removeProject(removal)) setPinned(removal.pinned)
       setDialog(undefined)
     }}/>}
     {pendingArchive && <ArchiveDialog {...pendingArchive} close={() => setDialog(undefined)}

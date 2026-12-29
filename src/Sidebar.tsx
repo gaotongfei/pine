@@ -8,8 +8,8 @@ import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
 import { ResizablePanel } from './ResizablePanel'
-import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type ProjectRemoval, type WorktreeChoice } from './sessionArchive'
-import { canArchive, isDraft, nameOf, reason, type Pine, type Task } from './usePine'
+import { canArchive, readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type ProjectRemoval, type WorktreeChoice } from './sessionArchive'
+import { isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
 const buildBranch = import.meta.env.VITE_PINE_BUILD_BRANCH
 
@@ -155,7 +155,7 @@ export function SearchDialog({ archive, folders, pine, close }: {
   const entries = [...sessions, ...projects]
   function choose(entry: Task | string) {
     if (typeof entry === 'string') pine.newTask(entry)
-    else if (archive) pine.setArchived(entry, false)
+    else if (archive) void pine.setArchived(entry, false)
     else pine.openTask(entry)
     close()
   }
@@ -214,9 +214,11 @@ export function SearchDialog({ archive, folders, pine, close }: {
   </Dialog>
 }
 
-export function RemoveProjectDialog({ plan, remove, close }: {
-  plan: ProjectRemoval; remove: () => void; close: () => void
+export function RemoveProjectDialog({ plan, remove, close: cancel }: {
+  plan: ProjectRemoval; remove: () => Promise<void>; close: () => void
 }) {
+  const [saving, setSaving] = useState(false)
+  const close = () => { if (!saving) cancel() }
   const count = plan.ids.length
   return <Dialog label="Remove project?" close={close}>
     <div className="dialog-heading">Remove project?<Close onClick={close}/></div>
@@ -229,8 +231,11 @@ export function RemoveProjectDialog({ plan, remove, close }: {
       </>}
     </div>
     <div className="dialog-foot">
-      <button className="btn" onClick={close}>Cancel</button>
-      <button className="btn push danger" disabled={!!plan.blocked} onClick={remove}><FolderMinus/>Remove project</button>
+      <button className="btn" disabled={saving} onClick={close}>Cancel</button>
+      <button className="btn push danger" disabled={saving || !!plan.blocked} onClick={() => {
+        setSaving(true)
+        void remove()
+      }}><FolderMinus/>Remove project</button>
     </div>
   </Dialog>
 }

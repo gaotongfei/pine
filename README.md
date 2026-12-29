@@ -41,7 +41,7 @@ Open **Settings → Pi Runtime** (⌘,) to see the source, active version and la
 - **Install for Pine** switches from an existing CLI to an independent copy. **Check for updates** and **Update Pi** work without upgrading Pine. Automatic checks run at startup and daily unless disabled. Pine never installs an update without your approval or updates your CLI.
 - Pine uses the official `pi.dev` installer metadata and lockfiles. Private npm verifies package integrity and runs `ci` without lifecycle scripts. Releases live side by side in `~/Library/Application Support/app.pine.desktop/pi-runtime/`. Pi is not bundled in the app.
 - Finish running agents before switching. Pine starts the candidate bridge, checks the Node engine, SDK features and cached catalog, then atomically switches without reloading the window or clearing drafts. If the candidate fails, the old bridge stays connected. If a release needs newer Node.js, update Pine first. **Roll back** returns to the previous working installation if it is still present. At launch Pine also tries the previous installation if the selected one no longer works.
-- **Refresh models** checks configured providers independently of Pi releases. Pine shows Pi's cached models first, refreshes in the background at startup, every four hours and when back online, and makes compatible chat models available to new runs immediately. **Refresh history** only reindexes sessions. `PI_OFFLINE` disables network refresh and runtime downloads.
+- **Refresh models** checks configured providers independently of Pi releases. Pine shows Pi's cached models first, refreshes in the background at startup, every four hours and when back online, and makes compatible chat models available to new runs immediately. **Refresh history** reindexes sessions and reloads the archive. `PI_OFFLINE` disables network refresh and runtime downloads.
 
 The bridge and session indexer use the same private Node executable and SDK. Pine doesn't install commands globally, edit shell startup files or put its own Node or npm on `PATH`. Project shell commands still use your environment. Git features require Git.
 
@@ -75,6 +75,7 @@ Pine keeps agent data in `~/.pine/`:
 
 - `agent/` — Pi-compatible `settings.json`, `AGENTS.md`, skills and extensions for Pine. Only coding tasks load instructions, skills and extensions.
 - `sessions/` — new chat and task transcripts, unless `PI_CODING_AGENT_SESSION_DIR` or the agent’s `sessionDir` setting overrides it.
+- `archived-sessions.json` — session IDs hidden from the sidebar, shared by development, production and Git worktree builds on this Mac. Each build merges its previously archived IDs on first use. Archiving and restoring leave Pi transcripts untouched.
 - `chats/` — working directory for standalone chats.
 - `worktrees/<repo>/workspace-<number>/` — Git worktrees created by Pine. Pine waits up to five seconds for the AI title before creating a task’s branch. If the title takes longer, the task starts on a temporary branch and Pine renames it when the title arrives, without moving the folder. If you switch or rename the branch yourself, Pine leaves it alone.
 - `worktree-roots/<repo>/` — the original project path for each task worktree. This keeps conversations grouped after worktree removal without changing their working directory.

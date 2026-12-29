@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Attachment, Folder, Line, Project, Question, Repository, SendMode, Thread, Update } from '../shared/protocol'
 import { notify, request } from './bridge'
 import {
-  projectRemoval, readArchive, readRemovedProjects, saveProjectRemoval, sessionLists, updateArchive, worktreeForArchive,
+  canArchive, createSessionArchive, projectRemoval, readRemovedProjects, saveProjectRemoval, sessionLists, worktreeForArchive,
   type ProjectRemoval,
 } from './sessionArchive'
 import { useRuntime } from './useRuntime'
@@ -32,7 +32,6 @@ export interface Task extends Thread {
 export const nameOf = (path: string) => path.split('/').filter(Boolean).pop() || path
 export const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
 export const isDraft = (task: Task) => task.updated === 0
-export const canArchive = (task: Task) => !isDraft(task) && !task.running && !task.draft && !task.files?.length
 
 function fresh(cwd: Folder, workspace?: Workspace): Task {
   const prefix = cwd === null ? 'pine-chat-' : workspace === 'chat' ? 'pine-ask-' : 'pine-task-'
@@ -69,7 +68,7 @@ function applyUpdate(task: Task, event: Exclude<Update, { type: 'branch' }>): Pa
 export function usePine(pinned: string[], refreshGit: () => void) {
   const [first] = useState(() => fresh(null))
   const [tasks, setTasks] = useState<Record<string, Task>>({ [first.id]: first })
-  const [archivedIds, setArchivedIds] = useState(readArchive)
+  const [archivedIds, setArchivedIds] = useState(() => new Set<string>())
   const [removedProjects, setRemovedProjects] = useState(readRemovedProjects)
   const [active, setActive] = useState(first.id)
   const selected = useRef(active)
@@ -79,6 +78,14 @@ export function usePine(pinned: string[], refreshGit: () => void) {
   const [error, setError] = useState('')
   const task = tasks[active]
   const { sessions, archived } = sessionLists(tasks, archivedIds)
+  const latest = useRef({ tasks, projects, openTask, newTask })
+  useLayoutEffect(() => { latest.current = { tasks, projects, openTask, newTask } })
+  const [archive] = useState(() => createSessionArchive(request, ids => {
+    setArchivedIds(ids)
+    const view = latest.current
+    const current = view.tasks[selected.current]
+    if (current && ids.has(current.id) && canArchive(current)) view.newTask(null)
+  }, setError))
 
   function patch(id: string, changes: Partial<Task> | ((old: Task) => Partial<Task>)) {
     setTasks(all => {
@@ -120,6 +127,8 @@ export function usePine(pinned: string[], refreshGit: () => void) {
 
   async function refresh() {
     setHistoryStatus('loading')
+    // Startup also comes through here. Archive errors must not block session indexing.
+    const archiveRefresh = archive.refresh()
     const started = Date.now()
     try {
       const threads = await request('list', null)
@@ -139,6 +148,7 @@ export function usePine(pinned: string[], refreshGit: () => void) {
         }
         return next
       })
+      await archiveRefresh
       setHistoryStatus('ready')
     } catch (e) {
       setHistoryStatus('failed')
@@ -159,6 +169,12 @@ export function usePine(pinned: string[], refreshGit: () => void) {
     }
   }, refresh)
   const { catalog, fatal } = runtime
+
+  useEffect(() => {
+    if (!runtime.status?.version || fatal || runtime.changing) return
+    window.addEventListener('focus', archive.refresh)
+    return () => window.removeEventListener('focus', archive.refresh)
+  }, [runtime.status, runtime.changing, fatal, archive])
 
   // A Pi CLI process may append an answer after we displayed its tool calls.
   // Check only the visible, idle session. An unchanged check returns no transcript.
@@ -235,18 +251,20 @@ export function usePine(pinned: string[], refreshGit: () => void) {
     select(t.id)
   }
 
-  function setArchived(t: Task, archive: boolean) {
+  async function setArchived(t: Task, archived: boolean) {
     const current = tasks[t.id]
-    if (!current || (archive && !canArchive(current))) return false
-    try {
-      setArchivedIds(updateArchive(archivedIds, t.id, archive))
-    } catch (e) {
-      setError('Could not update archived sessions: ' + reason(e))
-      return false
-    }
-    if (!archive) openTask(current)
-    else if (t.id === active) newTask(null)
-    return true
+    if (!current || (archived && !canArchive(current))) return
+    const saved = await archive.update(t.id, archived)
+    // Do not undo navigation or discard a draft edited while the restore was pending.
+    const view = latest.current
+    if (saved && !archived && selected.current === active && view.tasks[t.id]) view.openTask(view.tasks[t.id])
+    return saved
+  }
+
+  function archiveTree(t: Task, ids = archivedIds) {
+    const { tasks, projects } = latest.current
+    const current = tasks[t.id]
+    if (current && canArchive(current)) return worktreeForArchive(current, sessionLists(tasks, ids).sessions, projects)
   }
 
   function planRemoval(root: string) {
@@ -258,10 +276,10 @@ export function usePine(pinned: string[], refreshGit: () => void) {
     return plan
   }
 
-  function removeProject(plan: ProjectRemoval) {
+  async function removeProject(plan: ProjectRemoval) {
     try {
-      const { ids, roots } = saveProjectRemoval(plan, archivedIds, removedProjects)
-      setArchivedIds(ids)
+      const roots = await saveProjectRemoval(plan, removedProjects, archive.merge)
+      if (!roots) return false
       setRemovedProjects(roots)
     } catch (e) {
       setError('Could not remove project: ' + reason(e))
@@ -273,7 +291,7 @@ export function usePine(pinned: string[], refreshGit: () => void) {
       for (const id of plan.drafts) delete next[id]
       return next
     })
-    if (plan.ids.includes(active) || plan.drafts.includes(active)) newTask(null)
+    if (plan.drafts.includes(selected.current)) latest.current.newTask(null)
     return true
   }
 
@@ -346,7 +364,7 @@ export function usePine(pinned: string[], refreshGit: () => void) {
     task, sessions, archived, model, models, catalog, level, loading: historyStatus === 'loading', fatal, error, runtime,
     removedProjects, planRemoval, removeProject,
     update: (changes: Partial<Task>) => patch(active, changes),
-    archiveTree: (t: Task) => worktreeForArchive(t, sessions, projects), worktreeRemoved: setWorktreeBranch,
+    archiveTree, worktreeRemoved: setWorktreeBranch,
     refresh, newTask, openTask, setArchived, send, answer, stop, setError, projectOf, worktreeOf, syncBranches,
   }
 }

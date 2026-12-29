@@ -1,9 +1,13 @@
 import type { Folder, Project } from '../shared/protocol'
-import type { Task } from './usePine'
+import type { request as bridgeRequest } from './bridge'
+import type { Pine, Task } from './usePine'
 
-const storageKey = 'pine.archivedSessions'
+const legacyKey = 'pine.archivedSessions'
 const removedKey = 'pine.removedProjects'
 const worktreeKey = 'pine.worktreeOnArchive'
+const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
+
+export const canArchive = (task: Task) => task.updated !== 0 && !task.running && !task.question && !task.draft && !task.files?.length
 
 export type WorktreeChoice = 'ask' | 'keep' | 'delete'
 export type ArchiveWorktree = { root: string; path: string; branch: string }
@@ -32,24 +36,82 @@ export function worktreeForArchive(task: Task, sessions: Task[], projects: Recor
   return { root, path, branch }
 }
 
-function readSet(key: string): Set<string> {
+export function readRemovedProjects(): Set<string> {
   try {
-    const values = JSON.parse(localStorage.getItem(key) ?? '[]')
+    const values = JSON.parse(localStorage.getItem(removedKey) ?? '[]')
     if (Array.isArray(values)) return new Set(values.filter(value => typeof value === 'string'))
   } catch { /* If storage is unavailable or malformed, show all history. */ }
   return new Set()
 }
 
-export const readArchive = () => readSet(storageKey)
-export const readRemovedProjects = () => readSet(removedKey)
+// Each webview origin gets one import. A failed merge leaves the source intact for retry.
+async function migrateArchive(request: typeof bridgeRequest, error: (message: string) => void) {
+  const raw = localStorage.getItem(legacyKey)
+  if (raw === null) return
+  const ids = JSON.parse(raw)
+  if (!Array.isArray(ids)) throw new Error(`Expected a session ID list in ${legacyKey}.`)
+  const merge = ids.filter(id => typeof id === 'string' && id.length > 0)
+  const saved = await request('updateArchive', { merge })
+  try {
+    if (localStorage.getItem(legacyKey) === raw) localStorage.removeItem(legacyKey)
+  } catch (e) {
+    error(`Sessions migrated, but could not clear ${legacyKey}: ${reason(e)}`)
+  }
+  return saved
+}
 
-export function updateArchive(ids: ReadonlySet<string>, id: string, archived: boolean) {
-  const next = new Set(ids)
-  if (archived) next.add(id)
-  else next.delete(id)
-  if (next.size) localStorage.setItem(storageKey, JSON.stringify([...next]))
-  else localStorage.removeItem(storageKey)
-  return next
+export function createSessionArchive(request: typeof bridgeRequest, apply: (ids: Set<string>) => void, error: (message: string) => void) {
+  let initialized = false
+  async function load() {
+    if (!initialized) {
+      try {
+        const saved = await migrateArchive(request, error)
+        initialized = true
+        if (saved) return saved
+      } catch (e) {
+        error('Could not migrate archived sessions: ' + reason(e))
+      }
+    }
+    return request('readArchive', null)
+  }
+
+  // Serialize requests, not just replies: a focus read must not race a pending write.
+  let pending: Promise<Set<string> | undefined> = Promise.resolve(undefined)
+  function run(action: string, operation: () => Promise<string[]>) {
+    pending = pending.then(async () => {
+      try {
+        const ids = new Set(await operation())
+        apply(ids)
+        return ids
+      } catch (e) {
+        error(`Could not ${action} archived sessions: ${reason(e)}`)
+      }
+    })
+    return pending
+  }
+  return {
+    refresh: () => run('load', load),
+    update: (id: string, archived: boolean) => run('update', () => request('updateArchive', { id, archived })),
+    merge: (ids: string[]) => run('update', () => request('updateArchive', { merge: ids })),
+  }
+}
+
+export async function archiveSession(pine: Pick<Pine, 'setArchived' | 'archiveTree' | 'setError'>, task: Task,
+  tree: ArchiveWorktree | undefined, choice: WorktreeChoice, remember: boolean, remove: (tree: ArchiveWorktree) => void) {
+  const saved = await pine.setArchived(task, true)
+  if (!saved?.has(task.id) || !tree) return
+  if (remember) {
+    try { writeWorktreeChoice(choice) }
+    catch (e) { pine.setError('Could not save your worktree preference: ' + reason(e)) }
+  }
+  if (choice !== 'delete') return
+  // Another instance may have restored a sibling in this checkout since confirmation.
+  const current = pine.archiveTree(task, saved)
+  if (current?.path !== tree.path || current.branch !== tree.branch || current.root !== tree.root) {
+    pine.setError('Session archived. The worktree changed and was not deleted.')
+    return
+  }
+  remove(tree)
 }
 
 export function projectRemoval(root: string, pinned: string[], history: ReturnType<typeof sessionLists>, projectOf: (cwd: string) => string) {
@@ -68,36 +130,38 @@ export function projectRemoval(root: string, pinned: string[], history: ReturnTy
 export type ProjectRemoval = ReturnType<typeof projectRemoval>
 
 // Project removal only changes Pine's lists, never the worktrees or transcripts.
-export function saveProjectRemoval(plan: ProjectRemoval, archived: ReadonlySet<string>, removed: ReadonlySet<string>) {
+export async function saveProjectRemoval(plan: ProjectRemoval, removed: ReadonlySet<string>, merge: ReturnType<typeof createSessionArchive>['merge']) {
   if (plan.blocked) throw new Error(plan.blocked)
-  const ids = new Set([...archived, ...plan.ids])
   const roots = new Set(removed)
   if (plan.ids.length || plan.hasArchive) roots.add(plan.root)
-  // Keep pins and archive visibility in sync if storage fills up mid-update.
+  // Stage local preferences first so a failed write never requires undoing another build's archive changes.
   const written = new Map<string, string | null>()
+  let saved = false
   try {
-    for (const [key, values] of [['projects', plan.pinned], [removedKey, [...roots]], [storageKey, [...ids]]] as const) {
+    for (const [key, values] of [['projects', plan.pinned], [removedKey, [...roots]]] as const) {
       const before = localStorage.getItem(key)
       const after = JSON.stringify(values)
       if (before === after) continue
       localStorage.setItem(key, after)
       written.set(key, before)
     }
-  } catch (e) {
-    for (const [key, value] of [...written].reverse()) {
+    if (plan.ids.length && !await merge(plan.ids)) return
+    saved = true
+    return roots
+  } finally {
+    if (!saved) for (const [key, value] of [...written].reverse()) {
       if (value === null) localStorage.removeItem(key)
       else localStorage.setItem(key, value)
     }
-    throw e
   }
-  return { ids, roots }
 }
 
 export function sessionLists(tasks: Record<string, Task>, ids: ReadonlySet<string>) {
   const sessions: Task[] = []
   const archived: Task[] = []
   for (const task of Object.values(tasks).sort((a, b) => b.updated - a.updated)) {
-    if (ids.has(task.id)) archived.push(task)
+    // An archive from another build must not hide local drafts or running tasks.
+    if (ids.has(task.id) && canArchive(task)) archived.push(task)
     else if (task.updated === 0) sessions.unshift(task) // Drafts arrive in creation order, oldest first.
     else sessions.push(task)
   }

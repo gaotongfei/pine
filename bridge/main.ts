@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline'
 import type { API, Catalog, Update } from '../shared/protocol.js'
 import { openWebLink } from './links.js'
+import { readArchive, updateArchive } from './sessionArchive.js'
 
 function send(value: object) {
   process.stdout.write('pine:' + JSON.stringify(value) + '\n')
@@ -20,7 +21,7 @@ async function main() {
   // Hand the result to the UI once, without a second credential lookup.
   let initial: Catalog | undefined = await sessions.catalog()
   const handlers: { [K in keyof API]: (input: API[K][0]) => API[K][1] | Promise<API[K][1]> } = {
-    list: sessions.list, projects: git.projects,
+    list: sessions.list, readArchive, updateArchive, projects: git.projects,
     catalog: mode => {
       const cached = initial
       initial = undefined
