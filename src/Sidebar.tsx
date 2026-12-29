@@ -37,7 +37,7 @@ function TaskIcon({ t }: { t: Task }) {
   return <MessageCircle/>
 }
 
-export type DialogName = 'settings' | 'search' | 'running' | 'archive'
+export type DialogName = 'settings' | 'search' | 'archive'
 
 type SidebarProps = {
   pine: Pine; folders: string[]; pick: () => void; collapse: () => void
@@ -134,7 +134,7 @@ export function SearchDialog({ mode, folders, pine, close }: {
   mode: Exclude<DialogName, 'settings'>; folders: string[]; pine: Pine; close: () => void
 }) {
   const archive = mode === 'archive'
-  const [query, set] = useState(mode === 'running' ? 'is:running' : '')
+  const [query, set] = useState('')
   const [index, select] = useState(0)
   const activeRow = useRef<HTMLButtonElement>(null)
   const q = query.trim().toLowerCase()
