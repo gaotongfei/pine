@@ -1,4 +1,4 @@
-import type { Project } from '../shared/protocol'
+import type { Folder, Project } from '../shared/protocol'
 import type { Task } from './usePine'
 
 const storageKey = 'pine.archivedSessions'
@@ -58,4 +58,18 @@ export function sessionLists(tasks: Record<string, Task>, ids: ReadonlySet<strin
     else sessions.push(task)
   }
   return { sessions, archived }
+}
+
+// Append archive-only roots to the sidebar without adding them to Search or the composer.
+export function sidebarHistory(folders: string[], archived: Task[], projectOf: (cwd: string) => string) {
+  const roots = new Set(folders)
+  const archives = new Map<Folder, Task[]>()
+  for (const task of archived) {
+    const root = task.cwd === null ? null : projectOf(task.cwd)
+    if (root !== null) roots.add(root)
+    const group = archives.get(root)
+    if (group) group.push(task)
+    else archives.set(root, [task])
+  }
+  return { folders: [...roots], archives }
 }

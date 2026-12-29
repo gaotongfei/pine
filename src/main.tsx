@@ -10,7 +10,7 @@ import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
 import { GitPanel, PullRequestLink } from './GitPanel'
-import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree } from './sessionArchive'
+import { readWorktreeChoice, sidebarHistory, writeWorktreeChoice, type ArchiveWorktree } from './sessionArchive'
 import { ArchiveDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
 import { isDraft, nameOf, reason, usePine, type Task, type Workspace } from './usePine'
@@ -39,6 +39,10 @@ function App() {
   const canConnect = pine.catalog && !runtime.fatal && !running.length && !runtime.changing && !runtime.login
   const connectAccount = () => setDialog(canConnect ? 'connect' : 'settings')
   const folders = [...new Set([...pinned, ...sessions.flatMap(t => t.cwd ? [t.cwd] : [])].map(projectOf))]
+  const history = sidebarHistory(folders, pine.archived, projectOf)
+  const archiveView = typeof dialog === 'object' && 'archive' in dialog
+    ? { folder: dialog.archive, sessions: history.archives.get(dialog.archive) ?? [] } : undefined
+  const pendingArchive = typeof dialog === 'object' && 'tree' in dialog ? dialog : undefined
   const inFolder = running.filter(t => t.cwd === cwd).length
 
   useEffect(() => {
@@ -91,7 +95,7 @@ function App() {
       catch (e) { setError('Could not save your worktree preference: ' + reason(e)) }
     }
     if (choice !== 'delete') return
-    if (typeof dialog === 'object' && (dialog.tree.path !== tree.path || dialog.tree.branch !== tree.branch)) {
+    if (pendingArchive && (pendingArchive.tree.path !== tree.path || pendingArchive.tree.branch !== tree.branch)) {
       setError('Session archived. The worktree changed and was not deleted.')
       return
     }
@@ -140,7 +144,7 @@ function App() {
   })
 
   return <div className={'shell' + (sidebar ? '' : ' no-sidebar')}>
-    {sidebar && <Sidebar {...{ pine, folders, archive }} pick={() => pick()} collapse={() => showSidebar(false)}
+    {sidebar && <Sidebar {...history} pine={pine} archive={archive} pick={() => pick()} collapse={() => showSidebar(false)}
       showDialog={setDialog}/>}
     <main>
       <header data-tauri-drag-region>
@@ -197,9 +201,9 @@ function App() {
     </main>
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}
     {dialog === 'connect' && <ConnectAccount pine={pine} close={() => setDialog(undefined)}/>}
-    {typeof dialog === 'object' && <ArchiveDialog {...dialog} close={() => setDialog(undefined)}
-      choose={(choice, remember) => archive(dialog.task, choice, remember)}/>}
-    {typeof dialog === 'string' && dialog !== 'settings' && dialog !== 'connect' && <SearchDialog {...{ folders, pine }} mode={dialog} close={() => setDialog(undefined)}/>}
+    {pendingArchive && <ArchiveDialog {...pendingArchive} close={() => setDialog(undefined)}
+      choose={(choice, remember) => archive(pendingArchive.task, choice, remember)}/>}
+    {(dialog === 'search' || archiveView) && <SearchDialog {...{ folders, pine }} archive={archiveView} close={() => setDialog(undefined)}/>}
   </div>
 }
 
