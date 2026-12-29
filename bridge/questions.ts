@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { ASK_USER, type Update } from '../shared/protocol.js'
-
-export const questionGuidance = 'Use ask_user to clarify a missing requirement or preference before proceeding when different answers would materially change the result. Check available context first. Do not ask about routine decisions or request secrets.'
+import { askUserPrompts } from './prompts.js'
 
 export function createQuestions(id: string, emit: (event: Update) => void) {
   let pending: { requestId: string; resolve: (text: string | null) => void } | undefined
@@ -15,9 +14,9 @@ export function createQuestions(id: string, emit: (event: Update) => void) {
 
   const tool: ToolDefinition = {
     name: ASK_USER, label: 'Ask user',
-    description: 'Pause for the user to answer one focused clarifying question. Offer short choices when helpful. The user can always type a different answer. Call this alone, before taking actions that depend on the answer.',
-    promptSnippet: 'Ask the user a clarifying question and wait for their answer',
-    promptGuidelines: [questionGuidance],
+    description: askUserPrompts.description,
+    promptSnippet: askUserPrompts.snippet,
+    promptGuidelines: [askUserPrompts.guidance],
     executionMode: 'sequential', exposure: 'model-only',
     parameters: {
       type: 'object', required: ['question'], additionalProperties: false,
@@ -25,7 +24,7 @@ export function createQuestions(id: string, emit: (event: Update) => void) {
         question: { type: 'string', pattern: '\\S', maxLength: 1000 },
         options: {
           type: 'array', maxItems: 4, uniqueItems: true,
-          description: 'Optional choices, recommended choice first. Omit for open-ended questions.',
+          description: askUserPrompts.optionsDescription,
           items: { type: 'string', pattern: '\\S', maxLength: 200 },
         },
       },
@@ -48,9 +47,7 @@ export function createQuestions(id: string, emit: (event: Update) => void) {
         emit({ id, type: 'question', question: { requestId, text: question, options } })
       })
       signal?.throwIfAborted()
-      const text = reply === null
-        ? 'The user skipped this question. Do not ask it again or assume consent.'
-        : 'User answered: ' + reply
+      const text = askUserPrompts.result(reply)
       return { content: [{ type: 'text', text }], details: { question, answer: reply } }
     },
   }

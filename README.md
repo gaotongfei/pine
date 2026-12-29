@@ -8,44 +8,7 @@ A compact macOS desktop client for Pi.
 
 Open **Pine.app** on macOS 13.5 or later (Apple Silicon or Intel). You don't need to install Node.js, npm or the Pi CLI. Pine looks for a compatible Pi SDK in Pi's managed installation (`~/.pi/agent/install`) and common global npm installations. If it can't use one, click **Install Pi for Pine**. The first download requires an internet connection.
 
-## Removing a project
-
-Hover over a project in the sidebar and click **Remove project from Pine**. Pine unpins the project and archives its tasks and project chats. It never deletes files, branches, or worktrees, even if you normally delete worktrees when archiving a session. Finish or stop running tasks and send or clear unsent drafts first.
-
-To restore a session, reopen the folder with **⌘O**, expand the project, and choose **Archived sessions**.
-
-## Suggested next steps
-
-After Pi finishes a reply, Pine asks the same model for one short follow-up in the background. If a suggestion appears in the empty message box, press **Tab** to fill it in, then edit it or press **Enter** to send. You can also ignore it and type your own message.
-
-## Clarifying questions
-
-When a missing detail would change the result, Pi can use `ask_user` to pause a chat or coding task. Click a suggested answer, type your own and press **Enter**, or **Skip** to continue without answering. **Esc** stops the run.
-
-Switching conversations preserves pending questions and drafts. Questions and answers stay in the transcript. Turn on notifications in **Settings** (⌘,) to hear when a background task needs an answer or finishes.
-
-## AI Accounts
-
-If you already use Pi, Pine picks up your configured models and credentials. Otherwise, click **Choose provider** after installation. You can also open **Settings → AI Accounts → Connect account** (⌘,) at any time. No terminal is required.
-
-- **Sign in** uses the provider's account flow. Follow the prompts in Pine and your default browser. Some providers show a device code to enter in the browser or let you paste a redirect URL back into Pine.
-- **API key** opens Pi's setup prompts for that provider. Paste the key itself, not a shell command or environment variable. Models refresh automatically after you connect. Saving a key doesn't verify your plan or quota.
-- Pi stores and renews credentials in its own profile (`~/.pi/agent/auth.json` by default). **Disconnect** removes the saved credential for both Pine and the Pi CLI after confirmation. It does not cancel a subscription or revoke a key at the provider. Finish running agents before changing accounts.
-
-Keys supplied by your environment or [Pi provider configuration](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/providers.md) are managed there. Finder won't inherit keys exported only by your shell. Use **Refresh models** after changing credentials outside Pine.
-
-## Pi Runtime
-
-Open **Settings → Pi Runtime** (⌘,) to see the source, active version and latest release.
-
-- **Install for Pine** switches from an existing CLI to an independent copy. **Check for updates** and **Update Pi** work without upgrading Pine. Automatic checks run at startup and daily unless disabled. Pine never installs an update without your approval or updates your CLI.
-- Pine uses the official `pi.dev` installer metadata and lockfiles. Private npm verifies package integrity and runs `ci` without lifecycle scripts. Releases live side by side in `~/Library/Application Support/app.pine.desktop/pi-runtime/`. Pi is not bundled in the app.
-- Finish running agents before switching. Pine starts the candidate bridge, checks the Node engine, SDK features and cached catalog, then atomically switches without reloading the window or clearing drafts. If the candidate fails, the old bridge stays connected. If a release needs newer Node.js, update Pine first. **Roll back** returns to the previous working installation if it is still present. At launch Pine also tries the previous installation if the selected one no longer works.
-- **Refresh models** checks configured providers independently of Pi releases. Pine shows Pi's cached models first, refreshes in the background at startup, every four hours and when back online, and makes compatible chat models available to new runs immediately. **Refresh history** only reindexes sessions. `PI_OFFLINE` disables network refresh and runtime downloads.
-
-The bridge and session indexer use the same private Node executable and SDK. Pine doesn't install commands globally, edit shell startup files or put its own Node or npm on `PATH`. Project shell commands still use your environment. Git features require Git.
-
-## Development
+# Development
 
 Building from source requires macOS, Node.js 22.19+ with npm (tested with Node 24), Git, Xcode command-line tools and a current Rust toolchain.
 
