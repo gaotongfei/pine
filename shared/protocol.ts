@@ -7,7 +7,9 @@ export const pineSessionKind = (id: string) => /^pine-(chat|ask|task)-[\da-f-]{3
 // Keep the original Ask prefix so saved project chats stay read-only across reloads.
 export const isProjectChat = (id: string) => pineSessionKind(id) === 'ask'
 
-export interface FilePreview {
+export interface FileRequest { id: string; href: string }
+
+export type FilePreview = { path: string; unavailable: string } | {
   path: string
   line?: number
   firstLine: number
@@ -162,7 +164,9 @@ export interface API {
   projects: [string[], Record<string, Project>]
   history: [{ id: string; version?: string }, History | null]
   openWebLink: [string, void]
-  previewFile: [{ id: string; href: string }, FilePreview]
+  openHtmlFile: [FileRequest, void]
+  previewFile: [FileRequest, FilePreview]
+  revealFile: [FileRequest, void]
   // Additional sends acknowledge with null. Only the original request completes the run.
   prompt: [Prompt, { stopped: boolean; title?: string; version?: string } | null]
   answer: [{ id: string; requestId: string; text: string | null }, void] // null skips without answering.

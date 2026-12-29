@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { promisify } from 'node:util'
 import type { Change, GitAction, Project, PullRequestAction, Repository } from '../shared/protocol.js'
 import { worktreeRootsDir, worktreesDir } from './paths.js'
+import { branchPrefixes } from './prompts.js'
 
 const run = promisify(execFile)
 async function git(cwd: string, ...args: string[]) {
@@ -220,15 +221,30 @@ export async function openPullRequest(url: string) {
   await run('/usr/bin/open', [url], { timeout: 5000 })
 }
 
-function branchFromTitle(title: string) {
-  // Only keep words, never path or ref syntax. Never use the raw prompt as a fallback.
-  const words = title.normalize('NFKC').toLowerCase().slice(0, 48).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
-  return words?.join('-')
+export function splitTaskTitle(suggestion: string) {
+  const match = /^([a-z]+)[:/]\s*/i.exec(suggestion)
+  if (match) {
+    const prefix = match[1].toLowerCase()
+    if (Object.hasOwn(branchPrefixes, prefix)) return { prefix, title: suggestion.slice(match[0].length) }
+  }
+  return { title: suggestion }
+}
+
+function branchFromTitle(suggestion: string) {
+  // Only Pine supplies the slash. Never copy ref syntax or fall back to the raw user prompt.
+  const { prefix, title } = splitTaskTitle(suggestion)
+  const directory = prefix ? `${prefix}/` : ''
+  const words = title.normalize('NFKC').toLowerCase().slice(0, 48 - directory.length).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
+  return words ? directory + words.join('-') : undefined
 }
 
 function availableBranch(base: string, branches: string[]) {
-  // A branch like feature/demo also prevents creating feature.
-  const taken = new Set(branches.map(branch => branch.split('/')[0]))
+  // A branch named 'feat' blocks 'feat/...'. Keep the type in a flat name in that case.
+  const [prefix, slug] = base.split('/')
+  if (slug && branches.includes(prefix)) base = `${prefix}-${slug}`
+  // 'feat/demo/topic' blocks 'feat/demo', but not its siblings.
+  const depth = base.includes('/') ? 2 : 1
+  const taken = new Set(branches.map(branch => branch.split('/', depth).join('/')))
   let name = base
   for (let n = 2; taken.has(name); n++) name = `${base}-${n}`
   return name

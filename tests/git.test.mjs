@@ -85,6 +85,22 @@ test('a late AI name cannot rename a manually switched branch or overwrite exist
   assert.equal(await renameTaskBranch(project, 'Something else'), undefined)
 })
 
+test('generated branch prefixes respect Git ref conflicts and never allow arbitrary paths', async t => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'pine-prefix-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd })
+  git('init', '-q', '-b', 'main')
+  git('-c', 'user.name=Pine', '-c', 'user.email=pine@example.invalid', 'commit', '--no-gpg-sign', '--allow-empty', '-qm', 'initial')
+  git('branch', 'feat/highlight-sessions/topic')
+  git('branch', 'hotfix')
+  git('branch', 'hotfix-restore-login')
+  const create = await prepareTaskWorktree(cwd)
+  assert.equal((await create('feat: Highlight sessions')).project.branch, 'feat/highlight-sessions-2')
+  assert.equal((await create('hotfix: Restore login')).project.branch, 'hotfix-restore-login-2')
+  assert.equal((await create('refactor: Centralize ../system/prompts')).project.branch, 'refactor/centralize-system-prompts')
+  assert.equal((await create('unknown: Update docs')).project.branch, 'unknown-update-docs')
+})
+
 test('GitHub links use the selected worktree and distinguish no PR from a failed lookup', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-github-')))
   const path = process.env.PATH

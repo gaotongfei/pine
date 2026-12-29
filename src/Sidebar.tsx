@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Archive, ArchiveRestore, Bell, Briefcase, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderMinus, FolderOpen, FolderPlus,
-  GitFork, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
+  GitFork, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Star, Trash2,
 } from 'lucide-react'
 import { isProjectChat, type Folder as FolderPath } from '../shared/protocol'
 import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
 import { ResizablePanel } from './ResizablePanel'
-import { canArchive, readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type ProjectRemoval, type WorktreeChoice } from './sessionArchive'
+import {
+  canArchive, readStarred, readWorktreeChoice, toggleStar, writeWorktreeChoice,
+  type ArchiveWorktree, type ProjectRemoval, type WorktreeChoice,
+} from './sessionArchive'
 import { isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
 const buildBranch = import.meta.env.VITE_PINE_BUILD_BRANCH
@@ -45,6 +48,7 @@ export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, a
   const { task, sessions, newTask, openTask, projectOf, worktreeOf } = pine
   const folderOf = (t: Task) => t.cwd && projectOf(t.cwd)
   const activeFolder = folderOf(task)
+  const [starredIds, setStarredIds] = useState(readStarred)
   const [expanded, set] = useState<Record<string, boolean>>({})
   const [all, showAll] = useState(false)
   const activeRow = useRef<HTMLButtonElement>(null)
@@ -52,9 +56,14 @@ export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, a
     if (activeFolder) set(prev => ({ ...prev, [activeFolder]: true }))
     requestAnimationFrame(() => activeRow.current?.scrollIntoView({ block: 'nearest' }))
   }, [task.id, activeFolder])
+  function star(id: string) {
+    try { setStarredIds(toggleStar(starredIds, id)) }
+    catch (e) { pine.setError('Could not update starred sessions: ' + reason(e)) }
+  }
   function row(t: Task) {
     const active = task.id === t.id
     const draft = isDraft(t)
+    const starred = starredIds.has(t.id)
     return <div className="task-row" key={t.id}>
       <button ref={active ? activeRow : undefined} title={t.title}
         className={'nav task ' + (active ? 'active' : '')} onClick={() => openTask(t)}>
@@ -64,6 +73,8 @@ export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, a
       </button>
       {canArchive(t) && <button className="icon archive" title="Archive session" aria-label={'Archive session: ' + t.title}
         onClick={() => archive(t)}><Archive/></button>}
+      {!draft && <button className="icon star" title={starred ? 'Unstar session' : 'Star session'}
+        aria-label={'Star session: ' + t.title} aria-pressed={starred} onClick={() => star(t.id)}><Star/></button>}
     </div>
   }
   function archiveRow(folder: FolderPath) {

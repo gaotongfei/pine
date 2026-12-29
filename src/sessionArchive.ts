@@ -2,6 +2,7 @@ import type { Folder, Project } from '../shared/protocol'
 import type { request as bridgeRequest } from './bridge'
 import type { Pine, Task } from './usePine'
 
+const starredKey = 'pine.starredSessions'
 const removedKey = 'pine.removedProjects'
 const worktreeKey = 'pine.worktreeOnArchive'
 const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
@@ -35,12 +36,24 @@ export function worktreeForArchive(task: Task, sessions: Task[], projects: Recor
   return { root, path, branch }
 }
 
-export function readRemovedProjects(): Set<string> {
+function readSet(key: string): Set<string> {
   try {
-    const values = JSON.parse(localStorage.getItem(removedKey) ?? '[]')
+    const values = JSON.parse(localStorage.getItem(key) ?? '[]')
     if (Array.isArray(values)) return new Set(values.filter(value => typeof value === 'string'))
   } catch { /* If storage is unavailable or malformed, show all history. */ }
   return new Set()
+}
+
+export const readStarred = () => readSet(starredKey)
+export const readRemovedProjects = () => readSet(removedKey)
+
+export function toggleStar(ids: ReadonlySet<string>, id: string) {
+  const next = new Set(ids)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  if (next.size) localStorage.setItem(starredKey, JSON.stringify([...next]))
+  else localStorage.removeItem(starredKey)
+  return next
 }
 
 export function createSessionArchive(request: typeof bridgeRequest, apply: (ids: Set<string>) => void, error: (message: string) => void) {

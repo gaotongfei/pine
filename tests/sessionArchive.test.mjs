@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { promisify } from 'node:util'
 import {
-  archiveSession, createSessionArchive, projectRemoval, readRemovedProjects, readWorktreeChoice, saveProjectRemoval,
-  sessionLists, sidebarHistory, worktreeForArchive, writeWorktreeChoice,
+  archiveSession, createSessionArchive, projectRemoval, readRemovedProjects, readStarred, readWorktreeChoice,
+  saveProjectRemoval, sessionLists, sidebarHistory, toggleStar, worktreeForArchive, writeWorktreeChoice,
 } from '../src/sessionArchive.ts'
 
 const home = await fs.mkdtemp(join(tmpdir(), 'pine-archive-'))
@@ -89,6 +89,38 @@ test('a shared archive never hides an active run or unsent changes in this windo
   const tasks = { running, draft, files }
   const ids = new Set(['run', 'draft', 'files'])
   assert.deepEqual(sessionLists(tasks, ids), { sessions: [running, draft, files], archived: [] })
+})
+
+test('stars persist by session ID independently of order, archiving and restoring', async () => {
+  const client = app()
+  await client.refresh()
+  const task = { id: 'task', cwd: '/project', updated: 1 }
+  const chat = { id: 'chat', cwd: null, updated: 2 }
+  const initial = readStarred()
+  const starred = toggleStar(initial, task.id)
+  assert.equal(initial.size, 0)
+  assert.deepEqual(readStarred(), new Set(['task']))
+  assert.deepEqual(sessionLists({ task, chat }, client.ids).sessions, [chat, task])
+
+  toggleStar(starred, chat.id)
+  await client.update(task.id, true)
+  assert.deepEqual(await bridge.readArchive(), [task.id])
+  assert.deepEqual(readStarred(), new Set(['task', 'chat']))
+  await client.update(task.id, false)
+  assert.deepEqual(await bridge.readArchive(), [])
+  assert.deepEqual(readStarred(), new Set(['task', 'chat']))
+  toggleStar(readStarred(), task.id)
+  assert.deepEqual(readStarred(), new Set(['chat']))
+  toggleStar(readStarred(), chat.id)
+  assert.equal(data.size, 0)
+})
+
+test('a failed star toggle keeps the previous stars', t => {
+  const starred = toggleStar(readStarred(), 'task')
+  t.mock.method(localStorage, 'removeItem', () => { throw new Error('Storage unavailable') })
+  assert.throws(() => toggleStar(starred, 'task'), /Storage unavailable/)
+  assert.deepEqual(starred, new Set(['task']))
+  assert.deepEqual(readStarred(), starred)
 })
 
 test('archive follows session IDs across refresh and restart, without changing history or sibling tasks', async () => {

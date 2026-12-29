@@ -2,13 +2,14 @@ import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useS
 import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle, MessageCircleQuestionMark, Terminal } from 'lucide-react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { fileLink, webLinkUrl } from '../shared/links'
+import { fileLink, isHtmlPage, webLinkUrl } from '../shared/links'
 import { ASK_USER, type Line } from '../shared/protocol'
-import type { Task } from './usePine'
+import { reason, type Task } from './usePine'
 import { request } from './bridge'
 import { CopyText, Diff, PineMark } from './common'
+import { ShowInFinder } from './FileViewer'
 
-const ProjectLinks = createContext<{ cwd: string; open: (href: string) => void } | null>(null)
+const ProjectLinks = createContext<{ id: string; cwd: string; open: (href: string) => void } | null>(null)
 
 // Preserve local file: URLs and root-level name.ts:42 links only for our non-navigating renderer.
 function linkTransform(value: string, key: string) {
@@ -18,15 +19,22 @@ function linkTransform(value: string, key: string) {
 function MarkdownLink({ children, href }: ComponentProps<'a'>) {
   const project = useContext(ProjectLinks)
   const url = webLinkUrl(href)
-  const [failed, setFailed] = useState(false)
-  const open = url ? () => {
-    setFailed(false)
-    request('openWebLink', url).catch(() => setFailed(true))
-  } : href && project && fileLink(href, project.cwd) ? () => project.open(href) : undefined
+  const file = project && fileLink(href, project.cwd)
+  const [error, setError] = useState('')
+  function open() {
+    setError('')
+    if (url) {
+      request('openWebLink', url).catch(() => setError('Could not open the browser. Copy the link instead.'))
+    } else if (project && href && file) {
+      if (!isHtmlPage(file)) return project.open(href)
+      request('openHtmlFile', { id: project.id, href }).catch(e => setError(reason(e)))
+    }
+  }
   return <span className="link" title={url ?? href}>
-    {open ? <button role="link" onClick={open}>{children}</button> : children}
+    {url || file ? <button role="link" onClick={open}>{children}</button> : children}
     {href && <CopyText text={href}/>}
-    {failed && <span className="error" role="alert">Could not open the browser. Copy the link instead.</span>}
+    {project && href && file && <ShowInFinder key={href} file={{ id: project.id, href }} iconOnly/>}
+    {error && <span className="error" role="alert">{error}</span>}
   </span>
 }
 
@@ -109,7 +117,7 @@ const Messages = memo(function Messages({ lines, running }: { lines: Line[]; run
 })
 
 export function Transcript({ task, openFile }: { task: Task; openFile: (href: string) => void }) {
-  const project = useMemo(() => task.cwd ? { cwd: task.cwd, open: openFile } : null, [task.cwd, openFile])
+  const project = useMemo(() => task.cwd ? { id: task.id, cwd: task.cwd, open: openFile } : null, [task.id, task.cwd, openFile])
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const lastWidth = useRef(0)
