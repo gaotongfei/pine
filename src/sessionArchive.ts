@@ -2,7 +2,6 @@ import type { Folder, Project } from '../shared/protocol'
 import type { request as bridgeRequest } from './bridge'
 import type { Pine, Task } from './usePine'
 
-const legacyKey = 'pine.archivedSessions'
 const removedKey = 'pine.removedProjects'
 const worktreeKey = 'pine.worktreeOnArchive'
 const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
@@ -44,37 +43,7 @@ export function readRemovedProjects(): Set<string> {
   return new Set()
 }
 
-// Each webview origin gets one import. A failed merge leaves the source intact for retry.
-async function migrateArchive(request: typeof bridgeRequest, error: (message: string) => void) {
-  const raw = localStorage.getItem(legacyKey)
-  if (raw === null) return
-  const ids = JSON.parse(raw)
-  if (!Array.isArray(ids)) throw new Error(`Expected a session ID list in ${legacyKey}.`)
-  const merge = ids.filter(id => typeof id === 'string' && id.length > 0)
-  const saved = await request('updateArchive', { merge })
-  try {
-    if (localStorage.getItem(legacyKey) === raw) localStorage.removeItem(legacyKey)
-  } catch (e) {
-    error(`Sessions migrated, but could not clear ${legacyKey}: ${reason(e)}`)
-  }
-  return saved
-}
-
 export function createSessionArchive(request: typeof bridgeRequest, apply: (ids: Set<string>) => void, error: (message: string) => void) {
-  let initialized = false
-  async function load() {
-    if (!initialized) {
-      try {
-        const saved = await migrateArchive(request, error)
-        initialized = true
-        if (saved) return saved
-      } catch (e) {
-        error('Could not migrate archived sessions: ' + reason(e))
-      }
-    }
-    return request('readArchive', null)
-  }
-
   // Serialize requests, not just replies: a focus read must not race a pending write.
   let pending: Promise<Set<string> | undefined> = Promise.resolve(undefined)
   function run(action: string, operation: () => Promise<string[]>) {
@@ -90,7 +59,7 @@ export function createSessionArchive(request: typeof bridgeRequest, apply: (ids:
     return pending
   }
   return {
-    refresh: () => run('load', load),
+    refresh: () => run('load', () => request('readArchive', null)),
     update: (id: string, archived: boolean) => run('update', () => request('updateArchive', { id, archived })),
     merge: (ids: string[]) => run('update', () => request('updateArchive', { merge: ids })),
   }

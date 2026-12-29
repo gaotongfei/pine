@@ -75,7 +75,7 @@ Pine keeps agent data in `~/.pine/`:
 
 - `agent/` — Pi-compatible `settings.json`, `AGENTS.md`, skills and extensions for Pine. Only coding tasks load instructions, skills and extensions.
 - `sessions/` — new chat and task transcripts, unless `PI_CODING_AGENT_SESSION_DIR` or the agent’s `sessionDir` setting overrides it.
-- `archived-sessions.json` — session IDs hidden from the sidebar, shared by development, production and Git worktree builds on this Mac. Each build merges its previously archived IDs on first use. Archiving and restoring leave Pi transcripts untouched.
+- `archived-sessions.json` — session IDs hidden from the sidebar, shared by development, production and Git worktree builds on this Mac. Sessions archived only in an older build’s local storage reappear in history. Archiving and restoring leave Pi transcripts untouched.
 - `chats/` — working directory for standalone chats.
 - `worktrees/<repo>/workspace-<number>/` — Git worktrees created by Pine. Pine waits up to five seconds for the AI title before creating a task’s branch. If the title takes longer, the task starts on a temporary branch and Pine renames it when the title arrives, without moving the folder. If you switch or rename the branch yourself, Pine leaves it alone.
 - `worktree-roots/<repo>/` — the original project path for each task worktree. This keeps conversations grouped after worktree removal without changing their working directory.

@@ -251,7 +251,7 @@ test('failed local preference writes prevent bulk archiving and roll back pins',
   assert.deepEqual(data, before)
 })
 
-test('independent bridge processes serialize concurrent archives, restores and imports', async () => {
+test('independent bridge processes serialize concurrent archives, restores and bulk updates', async () => {
   const run = promisify(execFile)
   async function instance(changes) {
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', `
@@ -266,93 +266,46 @@ test('independent bridge processes serialize concurrent archives, restores and i
   await Promise.all([
     instance(ids.map(id => ({ id, archived: false }))),
     instance(ids.map(id => ({ id: 'new' + id, archived: true }))),
-    instance(ids.map(id => ({ merge: ['keep', 'legacy' + id] }))),
+    instance(ids.map(id => ({ merge: ['keep', 'bulk' + id] }))),
   ])
-  const expected = ['keep', ...ids.flatMap(id => ['new' + id, 'legacy' + id])].sort()
+  const expected = ['keep', ...ids.flatMap(id => ['new' + id, 'bulk' + id])].sort()
   assert.deepEqual((await instance([])).sort(), expected)
   assert.deepEqual(await fs.readdir(pine), ['archived-sessions.json'])
 })
 
-test('each build merges its own legacy IDs once, without migrating worktree preferences', async () => {
-  await bridge.updateArchive({ id: 'disk', archived: true })
-  data.set(legacy, '[42, null, "dev", "disk", "dev"]')
-  writeWorktreeChoice('keep')
-  const dev = app()
-  await dev.refresh()
-  assert.deepEqual([...dev.ids], ['disk', 'dev'])
-  assert.equal(data.has(legacy), false)
-  assert.equal(readWorktreeChoice(), 'keep')
-
-  data.set(legacy, '["prod", "dev"]')
-  await dev.refresh()
-  assert.deepEqual([...dev.ids], ['disk', 'dev'])
-  const prod = app()
-  await prod.refresh()
-  assert.deepEqual([...prod.ids], ['disk', 'dev', 'prod'])
-  assert.equal(data.has(legacy), false)
-  await dev.update('disk', false) // Stale frontend must not overwrite prod's import.
-  assert.deepEqual([...dev.ids], ['dev', 'prod'])
-})
-
-test('a failed import preserves both sources and retrying an unacknowledged write is idempotent', async () => {
-  await bridge.updateArchive({ merge: ['disk'] })
-  data.set(legacy, '["local"]')
-  let attempts = 0
-  const client = app(async (method, input) => {
-    if (input?.merge) {
-      assert.equal(data.get(legacy), '["local"]')
-      if (++attempts === 1) throw new Error('Permission denied')
-      if (attempts === 2) {
-        await request(method, input)
-        throw new Error('Disconnected')
-      }
-    }
-    return request(method, input)
-  })
-  await client.refresh()
-  assert.match(client.errors[0], /migrate.*Permission denied/)
-  assert.deepEqual(await bridge.readArchive(), ['disk'])
-  assert.ok(client.ids.has('disk'))
-  await client.refresh()
-  assert.equal(data.get(legacy), '["local"]')
-  await client.refresh()
-  assert.equal(data.has(legacy), false)
-  assert.deepEqual(await bridge.readArchive(), ['disk', 'local'])
-})
-
-test('a failed legacy cleanup does not re-import restored sessions on focus', async t => {
-  data.set(legacy, '["local"]')
-  t.mock.method(localStorage, 'removeItem', () => { throw new Error('Storage unavailable') })
+test('legacy localStorage is ignored and cannot undo a restore on refresh or restart', async t => {
+  data.set(legacy, '["local", "shared"]')
+  const get = t.mock.method(localStorage, 'getItem')
+  await bridge.updateArchive({ id: 'shared', archived: true })
   const client = app()
   await client.refresh()
-  assert.deepEqual([...client.ids], ['local'])
-  assert.match(client.errors[0], /could not clear/)
-  await client.update('local', false)
-  await client.refresh()
-  assert.deepEqual([...client.ids], [])
+  assert.deepEqual([...client.ids], ['shared'])
+  await client.update('shared', false)
+  assert.deepEqual(await client.refresh(), new Set())
+  assert.deepEqual(await app().refresh(), new Set())
+  assert.equal(get.mock.callCount(), 0)
+  assert.equal(data.get(legacy), '["local", "shared"]')
 })
 
-test('malformed localStorage does not block reading the shared archive', async () => {
-  await bridge.updateArchive({ merge: ['disk'] })
-  data.set(legacy, '{')
-  const client = app()
-  await client.refresh()
-  assert.deepEqual([...client.ids], ['disk'])
-  assert.match(client.errors[0], /migrate/)
-  assert.equal(data.get(legacy), '{')
+test('a stale window restoring a session preserves another build’s newer archive', async () => {
+  const dev = app(), prod = app()
+  await dev.update('first', true)
+  await prod.update('second', true)
+  await dev.update('first', false)
+  assert.deepEqual([...dev.ids], ['second'])
+  assert.deepEqual(await prod.refresh(), dev.ids)
 })
 
-test('malformed archive files are never overwritten, including during migration', async () => {
+test('malformed archive files are never overwritten by single or bulk updates', async () => {
   await fs.mkdir(pine)
   const client = app()
-  data.set(legacy, '["local"]')
   for (const raw of ['{', 'null', '{}', '["valid", 42]']) {
     await fs.writeFile(file, raw)
     assert.equal(await client.refresh(), undefined)
     assert.equal(await client.update('task', true), undefined)
+    assert.equal(await client.merge(['task', 'chat']), undefined)
     assert.match(client.errors.at(-1), /archived-sessions\.json/)
     assert.equal(await fs.readFile(file, 'utf8'), raw)
-    assert.equal(data.get(legacy), '["local"]')
     assert.deepEqual(await fs.readdir(pine), ['archived-sessions.json'])
   }
   const task = { id: 'task', updated: 1 }

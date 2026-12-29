@@ -25,6 +25,8 @@ export async function readArchive(): Promise<string[]> {
 
 // Like Git, use the exclusive lock file itself to stage the atomic replacement.
 // Never steal a lock based on age: the other bridge may just be suspended.
+// #TODO: Replace this lock with SQLite transactions when we move archive storage to SQLite.
+// An interrupted write can leave a .lock file that blocks all builds until manually removed.
 async function acquireLock() {
   await mkdir(dirname(archiveFile), { recursive: true, mode: 0o700 })
   for (let attempt = 0; ; attempt++) {
