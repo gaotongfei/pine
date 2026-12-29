@@ -75,12 +75,14 @@ const server = createServer(async (req, res) => {
       beforeCheckout.resolve()
       return
     }
-    if (text === 'wait for stop' && /Git branch/.test(body.messages[0].content)) {
+    const worktree = /Git branch/.test(body.messages[0].content)
+    if (text === 'wait for stop' && worktree) {
       namingWorktree.resolve()
       res.once('close', () => worktreeTitleCancelled.resolve())
       return
     }
     send({ role: 'assistant', content: '  “' })
+    if (worktree) send({ content: text.startsWith('write: ') ? 'fix: ' : 'feat: ' })
     send({ content: text.startsWith('write: ') ? 'Update   answer.txt / output!”  ' : 'First   request summary”  ' })
     send({}, 'stop')
   } else if (suggesting) {
@@ -164,6 +166,7 @@ test('standalone chats stream, accept attachments, and never receive local tools
   assert.equal(titleRequests.length, 1)
   const naming = titleRequests[0]
   assert.equal(naming.model, 'tiny')
+  assert.doesNotMatch(naming.messages[0].content, /Git branch|hotfix/)
   assert.equal(naming.tools?.length ?? 0, 0)
   assert.match(JSON.stringify(naming.messages.at(-1)), /summarize.*note\.txt/)
   assert.doesNotMatch(JSON.stringify(naming.messages), /context-marker|user-provided-note/)
@@ -440,9 +443,10 @@ test('after five seconds a temporary branch lets replies and follow-ups finish b
   await prompt({ ...input(tree.cwd, 'follow up'), id: message.id }, () => {})
   releaseWorktreeTitle.resolve()
   assert.deepEqual(await renamed.promise, {
-    id: message.id, type: 'branch', worktree: tree.cwd, branch: 'first-request-summary',
+    id: message.id, type: 'branch', worktree: tree.cwd, branch: 'feat/first-request-summary',
   })
-  assert.equal((await repository(tree.cwd)).branch, 'first-request-summary')
+  assert.equal((await repository(tree.cwd)).branch, 'feat/first-request-summary')
+  assert.equal(events.find(e => e.type === 'title').text, 'First request summary')
   assert.equal(events.filter(e => e.type === 'worktree').length, 1)
   assert.equal(titleRequests.length, before + 1)
   assert.deepEqual(history(message.id).lines.map(l => l.text), ['slow worktree title', 'Hello there!', 'follow up', 'Hello there!'])
@@ -466,7 +470,7 @@ test('parallel tasks start directly on unique branches for fast titles and resum
     })
     const tree = events[0]
     assert.equal(tree.type, 'worktree')
-    assert.match(tree.project.branch, /^update-answer-txt-output(-2)?$/)
+    assert.match(tree.project.branch, /^fix\/update-answer-txt-output(-2)?$/)
     assert.equal(events.some(e => e.type === 'branch'), false)
     assert.equal(tree.project.root, cwd)
     assert.equal(tree.cwd, join(tree.project.worktree, 'app src'))
@@ -482,7 +486,8 @@ test('parallel tasks start directly on unique branches for fast titles and resum
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
   const repo = await repository(cwd)
   assert.equal(repo.branch, 'main')
-  assert.deepEqual(repo.branches.sort(), ['main', 'update-answer-txt-output', 'update-answer-txt-output-2'])
+  assert.deepEqual(repo.branches.sort(), ['fix/update-answer-txt-output', 'fix/update-answer-txt-output-2', 'main'])
+  assert.match(titleRequests[before].messages[0].content, /feat.*fix.*hotfix/)
   assert.deepEqual(repo.trees.map(t => t.branch).sort(), repo.branches)
   assert.deepEqual(await projects([a.cwd, b.cwd]), { [a.cwd]: a.project, [b.cwd]: b.project })
   const threads = await list()

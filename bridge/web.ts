@@ -1,5 +1,6 @@
 import { isIP } from 'node:net'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
+import { webPrompts } from './prompts.js'
 import { mcp } from './sdk.js'
 
 // Only contact Exa, never a model-supplied host. Don't load configured MCP servers,
@@ -29,20 +30,20 @@ async function lookup(name: 'web_search_exa' | 'web_fetch_exa', args: Record<str
 export const webTools: ToolDefinition[] = [
   {
     name: 'web_search', label: 'Search the web',
-    description: 'Search the public web with Exa for current information, source URLs and excerpts.',
+    description: webPrompts.searchDescription,
     parameters: {
       type: 'object', required: ['query'], additionalProperties: false,
       properties: { query: { type: 'string', minLength: 1, maxLength: 500 } },
     },
     execute(_id, { query }: { query: string }, signal) {
       return lookup('web_search_exa', {
-        query, numResults: 5, objective: 'Find accurate, up-to-date sources that answer the query. Prefer primary sources.',
+        query, numResults: 5, objective: webPrompts.exaSearchObjective,
       }, signal)
     },
   },
   {
     name: 'web_fetch', label: 'Read web page',
-    description: 'Read a public HTTP or HTTPS page with Exa. Use offset to continue a long page.',
+    description: webPrompts.fetchDescription,
     parameters: {
       type: 'object', required: ['url'], additionalProperties: false,
       properties: { url: { type: 'string', maxLength: 4096 }, offset: { type: 'integer', minimum: 0 } },
