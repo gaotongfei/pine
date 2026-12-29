@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
-import { lstat, mkdir, readFile, realpath, rmdir } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, rmdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type { Change, GitAction, Project, PullRequestAction, Repository } from '../shared/protocol.js'
-import { worktreesDir } from './paths.js'
+import { worktreeRootsDir, worktreesDir } from './paths.js'
 
 const run = promisify(execFile)
 async function git(cwd: string, ...args: string[]) {
@@ -36,16 +36,33 @@ async function prunedTree(cwd: string): Promise<Project | undefined> {
   if ((await lstat(common)).isDirectory()) return { root: dirname(common), worktree: cwd }
 }
 
+// Keep the display owner outside the checkout so Git cleanup can't erase it.
+// One record per worktree lets parallel tasks save independently.
+const rootFile = (worktree: string) => join(worktreeRootsDir, basename(dirname(worktree)), basename(worktree))
+
+async function rememberRoot(worktree: string, root: string) {
+  const file = rootFile(worktree)
+  try {
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    await writeFile(file, root, { flag: 'wx', mode: 0o600 })
+  } catch { /* Optional display metadata must not block checkout or history. */ }
+}
+
 export async function projects(paths: string[]): Promise<Record<string, Project>> {
   const folders = [...new Set(paths.filter(isAbsolute))]
   const found = new Map<string, Project>()
-  const missing: string[] = []
+  const missing = new Set<string>()
   const containers = new Map<string, Set<string>>()
+  const linkedContainers = new Set<string>()
+  function candidate(parent: string, root: string) {
+    if (!containers.has(parent)) containers.set(parent, new Set())
+    containers.get(parent)!.add(root)
+  }
   async function lookup(cwd: string) {
     if (found.has(cwd)) return
     const dir = await realpath(cwd).catch(() => undefined)
     if (!dir) {
-      missing.push(cwd)
+      missing.add(cwd)
       return
     }
     // Git lists the main checkout first, even when queried from a linked
@@ -58,27 +75,46 @@ export async function projects(paths: string[]): Promise<Record<string, Project>
       return
     }
     const root = trees[0].path
+    // The last task may already be gone, leaving only the pinned Git project.
+    candidate(join(worktreesDir, basename(root)), root)
     let match = ''
     for (const { path, branch } of trees) {
       found.set(path, path === root ? { root } : { root, worktree: path, branch })
       if ((dir === path || dir.startsWith(path + sep)) && path.length > match.length) match = path
       const parent = dirname(path)
       if (path !== root && basename(parent) === basename(root) && basename(dirname(parent)) === 'worktrees') {
-        if (!containers.has(parent)) containers.set(parent, new Set())
-        containers.get(parent)!.add(root)
+        candidate(parent, root)
+        linkedContainers.add(parent)
       }
     }
     if (match) found.set(cwd, found.get(match)!)
   }
   // Bound process count on large Pi histories and reuse results for siblings.
   for (let i = 0; i < folders.length; i += 6) await Promise.all(folders.slice(i, i + 6).map(lookup))
-  for (const cwd of missing) {
-    // Deleted worktrees have no .git pointer. Only infer their display group
-    // in a worktrees/<repo>/ container verified by an unambiguous sibling.
-    const candidates = containers.get(dirname(cwd))
-    if (!found.has(cwd) && candidates?.size === 1) found.set(cwd, { root: [...candidates][0], worktree: cwd })
+
+  async function group(cwd: string): Promise<Project> {
+    // A task may have started in a subfolder. Only Pine's own layout is
+    // evidence for an existing non-Git folder (e.g. a recreated build cache).
+    const [repo, name] = relative(worktreesDir, cwd).split(sep)
+    const managed = repo !== '..' && !!name
+    const worktree = managed ? join(worktreesDir, repo, name) : cwd
+    const known = found.get(cwd) ?? found.get(worktree)
+    if (managed && (!known || known.worktree === worktree)) {
+      const saved = await readFile(rootFile(worktree), 'utf8').catch(() => '')
+      if (known && !saved) await rememberRoot(worktree, known.root)
+      if (!known && isAbsolute(saved) && basename(saved) === repo) return { root: saved, worktree }
+    }
+    if (known) return known
+    // Outside Pine, preserve the narrower missing-directory + verified sibling rule.
+    const parent = dirname(worktree)
+    const candidates = containers.get(parent)
+    if ((!managed && !missing.has(cwd)) || candidates?.size !== 1) return { root: cwd }
+    const [root] = candidates
+    // Backfill once a Git-linked sibling confirms the owner, not on a name match alone.
+    if (managed && linkedContainers.has(parent)) await rememberRoot(worktree, root)
+    return { root, worktree }
   }
-  return Object.fromEntries(folders.map(cwd => [cwd, found.get(cwd) ?? { root: cwd }]))
+  return Object.fromEntries(await Promise.all(folders.map(async cwd => [cwd, await group(cwd)] as const)))
 }
 
 async function changes(root: string): Promise<Change[]> {
@@ -209,6 +245,8 @@ export async function prepareTaskWorktree(cwd: string) {
       const name = n === 1 ? base : `${base}-${n}`
       const worktree = join(parent, name)
       if (taken.has(name) || trees.some(tree => tree.path === worktree)) continue
+      // A conversation still points here even if its branch and checkout were deleted.
+      if (await lstat(rootFile(worktree)).catch(() => false)) continue
       // Reserve the directory atomically so identical titles can run in parallel.
       try {
         await mkdir(worktree)
@@ -218,6 +256,7 @@ export async function prepareTaskWorktree(cwd: string) {
       }
       try {
         await git(cwd, 'worktree', 'add', '-q', '-b', name, worktree, head)
+        await rememberRoot(worktree, root)
         return { cwd: join(worktree, subdir), project: { root, worktree, branch: name } }
       } catch (error) {
         await rmdir(worktree).catch(() => {})

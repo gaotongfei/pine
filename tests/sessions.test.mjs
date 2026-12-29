@@ -127,7 +127,7 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
 const { prompt, answer, history, list, stop, catalog, runningFolders, previewFile, shutdown } = await import('../bridge-dist/bridge/sessions.js')
-const { projects, repository } = await import('../bridge-dist/bridge/git.js')
+const { prepareTaskWorktree, projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
   const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
   return { id, cwd, model: 'pine-test/tiny', level: 'off', text, attachments: [] }
@@ -453,6 +453,54 @@ test('parallel tasks reuse their AI titles for unique worktrees and resume in th
   await assert.rejects(prompt({ ...next, newWorktree: true }, () => {}), /new project task/)
   assert.equal((await repository(cwd)).trees.length, 3)
   assert.equal(titleRequests.length, before + 2)
+})
+
+test('history recovers old Pine worktrees even if a tool recreated the folder', async () => {
+  const { cwd: root } = gitProject()
+  const container = join(pine, 'worktrees', basename(root))
+  const sibling = join(container, 'active')
+  execFileSync('git', ['worktree', 'add', '-q', '--detach', sibling], { cwd: root })
+  const worktree = join(container, 'make-links-clickable')
+  mkdirSync(join(worktree, '.vite', 'deps'), { recursive: true })
+  const missing = join(container, 'removed')
+  const groups = await projects([worktree, missing, sibling])
+  assert.deepEqual(groups[worktree], { root, worktree })
+  assert.deepEqual(groups[missing], { root, worktree: missing })
+  assert.equal(groups[sibling].branch, 'Detached HEAD')
+
+  // A known project can still identify an old task after the last worktree is gone.
+  execFileSync('git', ['worktree', 'remove', sibling], { cwd: root })
+  const recovered = await projects([worktree, sibling])
+  assert.deepEqual(recovered[worktree], { root, worktree })
+  assert.deepEqual(recovered[sibling], { root, worktree: sibling })
+  const last = join(container, 'last')
+  mkdirSync(join(last, '.vite'), { recursive: true })
+  assert.deepEqual((await projects([root, last]))[last], { root, worktree: last })
+  const other = join(home, 'another', basename(root))
+  execFileSync('git', ['init', '-q', '-b', 'main', other])
+  const ambiguous = join(container, 'unknown')
+  assert.deepEqual((await projects([root, other, ambiguous]))[ambiguous], { root: ambiguous })
+})
+
+test('new tasks remember their project after Git removes the only checkout and branch', async () => {
+  const { cwd: root, folder } = gitProject()
+  const message = { ...input(folder, 'new task'), newWorktree: true }
+  const events = []
+  await prompt(message, e => events.push(e))
+  const { cwd, project: { worktree, branch } } = events.find(e => e.type === 'worktree')
+  execFileSync('git', ['worktree', 'remove', worktree], { cwd: root })
+  execFileSync('git', ['branch', '-d', branch], { cwd: root })
+  const saved = (await list()).find(t => t.id === message.id)
+  assert.equal(saved.cwd, cwd)
+  assert.deepEqual((await projects([saved.cwd]))[cwd], { root, worktree })
+  const add = await prepareTaskWorktree(folder)
+  assert.notEqual((await add(branch)).project.worktree, worktree)
+  mkdirSync(join(cwd, '.vite'), { recursive: true })
+  assert.deepEqual((await projects([cwd]))[cwd], { root, worktree })
+
+  // The display fallback must never override a real repository at the same path.
+  execFileSync('git', ['init', '-q', '-b', 'main', worktree])
+  assert.deepEqual((await projects([cwd]))[cwd], { root: worktree })
 })
 
 test('a failed summary uses a unique fallback without putting the prompt in Git', async () => {

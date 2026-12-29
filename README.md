@@ -71,6 +71,7 @@ Pine keeps agent data in `~/.pine/`:
 - `sessions/` — new chat and task transcripts, unless `PI_CODING_AGENT_SESSION_DIR` or the agent’s `sessionDir` setting overrides it.
 - `chats/` — working directory for standalone chats.
 - `worktrees/<repo>/` — Git worktrees created for tasks.
+- `worktree-roots/<repo>/` — the original project path for each task worktree. This keeps conversations grouped after worktree removal without changing their working directory.
 
 Pine uses your Pi installation for models and credentials and can also open Pi CLI sessions. To browse Pine’s default transcripts in the terminal, run `pi --session-dir ~/.pine/sessions --resume`.
 
