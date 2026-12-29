@@ -1,10 +1,15 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { manage, openPullRequest, patch, prepareTaskWorktree, projects, pullRequest, repository } from '../bridge-dist/bridge/git.js'
+import { basename, join } from 'node:path'
+
+const home = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-home-')))
+process.env.HOME = home
+after(() => rmSync(home, { recursive: true, force: true }))
+const { manage, openPullRequest, patch, prepareTaskWorktree, projects, pullRequest, renameTaskBranch, repository } =
+  await import('../bridge-dist/bridge/git.js')
 
 test('local branches, worktrees and diffs including untracked files with spaces', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-')))
@@ -31,6 +36,8 @@ test('local branches, worktrees and diffs including untracked files with spaces'
   await assert.rejects(change('switch', 'dev'), /Commit or stash/)
   await assert.rejects(patch({ cwd, path: '../secret' }), /no longer changed/)
   const tree = await change('addTree', 'feature/demo')
+  const parent = join(home, '.pine', 'worktrees', 'app')
+  assert.equal(tree, join(parent, 'workspace-1'))
   assert.equal((await repository(tree)).branch, 'feature/demo')
   assert.equal((await repository(cwd)).trees.length, 2)
   git('-C', tree, 'branch', '-m', 'feature/renamed')
@@ -48,6 +55,34 @@ test('local branches, worktrees and diffs including untracked files with spaces'
   const after = await repository(cwd)
   assert.equal(after.trees.length, 1)
   assert.ok(after.branches.includes('feature/renamed'))
+  const reopened = await change('addTree', 'feature/renamed')
+  assert.equal(reopened, join(parent, 'workspace-2')) // Saved sessions may still reference the removed folder.
+  assert.equal((await repository(reopened)).branch, 'feature/renamed')
+})
+
+test('a late AI name cannot rename a manually switched branch or overwrite existing refs', async t => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'pine-rename-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd })
+  git('init', '-q', '-b', 'main')
+  git('-c', 'user.name=Pine', '-c', 'user.email=pine@example.invalid', 'commit', '--no-gpg-sign', '--allow-empty', '-qm', 'initial')
+  // Git resolves a linked workspace container to its real path when listing worktrees.
+  const container = join(home, '.pine', 'worktrees')
+  mkdirSync(container, { recursive: true })
+  symlinkSync(mkdtempSync(join(home, 'volume-')), join(container, basename(cwd)))
+  const create = await prepareTaskWorktree(cwd)
+  const { project } = await create()
+  git('-C', project.worktree, 'switch', '-qc', 'manual')
+  assert.equal(await renameTaskBranch(project, 'Fix output'), undefined)
+  assert.deepEqual((await repository(project.worktree)).branches.sort(), ['main', 'manual', project.branch])
+  git('-C', project.worktree, 'switch', '-q', project.branch)
+  git('branch', 'fix-output/topic')
+  git('branch', 'fix-output-2')
+  const other = await create()
+  const names = await Promise.all([renameTaskBranch(project, 'Fix output!'), renameTaskBranch(other.project, 'Fix output!')])
+  assert.deepEqual(names, ['fix-output-3', 'fix-output-4'])
+  assert.equal((await repository(project.worktree)).branch, 'fix-output-3')
+  assert.equal(await renameTaskBranch(project, 'Something else'), undefined)
 })
 
 test('GitHub links use the selected worktree and distinguish no PR from a failed lookup', async t => {

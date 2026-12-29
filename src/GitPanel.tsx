@@ -140,7 +140,7 @@ export function GitPanel({ cwd, repo, view, select, file, refresh, close, open, 
         {form ? <form onSubmit={e => { e.preventDefault(); void run(form, value.trim()) }}>
           <strong>{form === 'create' ? 'Create and switch branch' : 'Create worktree'}</strong>
           <input autoFocus placeholder="Branch name" value={value} onChange={e => setValue(e.target.value)}/>
-          {form === 'addTree' && <p>Open a sibling folder for this branch. A missing branch will be created from HEAD.</p>}
+          {form === 'addTree' && <p>Open a numbered workspace under ~/.pine/worktrees. A missing branch will be created from HEAD.</p>}
           <div className="row"><button type="button" className="btn" onClick={() => newForm(undefined)}>Cancel</button>
             <button className="btn solid" disabled={!value.trim() || busy}>Create</button></div>
         </form> : <div className="row actions">
