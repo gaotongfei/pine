@@ -72,7 +72,7 @@ Pine keeps agent data in `~/.pine/`:
 - `chats/` — working directory for standalone chats.
 - `worktrees/<repo>/` — Git worktrees created for tasks.
 
-Pine uses your Pi installation for models and credentials and can also open Pi CLI sessions. To browse Pine’s default transcripts in the terminal, run `pi --session-dir ~/.pine/sessions --resume`.
+Pine uses your Pi installation for models and credentials. It scans only its configured session directory and shows only sessions created in Pine. You can continue a Pine session in the Pi CLI without removing it from Pine’s history. To browse Pine’s default transcripts in the terminal, run `pi --session-dir ~/.pine/sessions --resume`.
 
 ## Verification
 

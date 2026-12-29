@@ -174,7 +174,7 @@ test('standalone chats stream, accept attachments, and never receive local tools
   assert.ok(pi.SessionManager.findById(chats, message.id, sessions))
   const threads = await list()
   const saved = threads.find(t => t.id === message.id)
-  assert.equal(saved.pine, true)
+  assert.ok(saved)
   assert.equal(saved.cwd, null)
   assert.equal(saved.title, 'First request summary')
   assert.deepEqual(history(saved.id).lines.map(line => line.role), ['user', 'assistant'])
@@ -524,28 +524,34 @@ test('an explicit session folder is used for both saving and listing', async t =
   const next = input(null, 'custom history')
   await prompt(next, () => {})
   assert.ok(pi.SessionManager.findById(chats, next.id, custom))
-  assert.ok((await list()).some(t => t.id === next.id))
+  const cli = pi.SessionManager.create(project, custom)
+  cli.appendMessage({ role: 'user', content: 'shared directory', timestamp: Date.now() })
+  assert.deepEqual((await list()).map(t => t.id), [next.id])
 })
 
-test('Pi sessions resume in place and retain their original provenance', async () => {
-  const manager = pi.SessionManager.create(project)
-  manager.appendMessage({ role: 'user', content: 'created in CLI', timestamp: Date.now() })
-  const id = manager.getSessionId()
-  const before = (await list()).find(t => t.id === id)
-  assert.equal(before.pine, false)
-  assert.equal(before.title, 'created in CLI')
-  const count = titleRequests.length
-  await prompt({ ...input(project, 'resume in Pine'), id }, () => {})
-  assert.equal(titleRequests.length, count)
-  assert.equal(history(id).lines.at(-1).text, 'Hello there!')
-  const resumed = (await list()).find(t => t.id === id)
-  assert.equal(resumed.pine, false)
-  assert.equal(resumed.title, before.title)
+test('indexing ignores CLI sessions and Pine IDs outside the configured folder without changing files', async () => {
+  const hidden = [
+    pi.SessionManager.create(project),
+    pi.SessionManager.create(project, sessions),
+    pi.SessionManager.create(project, sessions, { id: 'pine-unrelated' }),
+    pi.SessionManager.create(project, undefined, { id: 'pine-task-' + randomUUID() }),
+  ]
+  const originals = hidden.map(manager => {
+    manager.appendMessage({ role: 'user', content: 'created in CLI', timestamp: Date.now() })
+    return readFileSync(manager.getSessionFile())
+  })
+  const threads = await list()
+  for (const [i, manager] of hidden.entries()) {
+    const id = manager.getSessionId()
+    assert.ok(!threads.some(t => t.id === id), id)
+    assert.throws(() => history(id), /Session not found/)
+    assert.deepEqual(readFileSync(manager.getSessionFile()), originals[i])
+  }
 })
 
-test('an external Pi reply appears after the last tool result without reindexing sessions', async () => {
-  const cli = pi.SessionManager.create(project)
-  const id = cli.getSessionId()
+test('a Pine task continued in the CLI shows external replies without reindexing', async () => {
+  const id = 'pine-task-' + randomUUID()
+  const cli = pi.SessionManager.create(project, sessions, { id })
   const timestamp = Date.now()
   cli.appendMessage({ role: 'user', content: 'test history', timestamp })
   cli.appendMessage({ role: 'assistant', content: [

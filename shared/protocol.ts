@@ -2,8 +2,10 @@ import type { AuthPrompt, AuthType } from '@earendil-works/pi-ai'
 
 export type Folder = string | null
 
+// Pine IDs keep their origin and mode even when the session directory is shared with Pi.
+export const pineSessionKind = (id: string) => /^pine-(chat|ask|task)-[\da-f-]{36}$/.exec(id)?.[1]
 // Keep the original Ask prefix so saved project chats stay read-only across reloads.
-export const isProjectChat = (id: string) => id.startsWith('pine-ask-')
+export const isProjectChat = (id: string) => pineSessionKind(id) === 'ask'
 
 export interface FilePreview {
   path: string
@@ -18,7 +20,6 @@ export interface Thread {
   cwd: Folder
   title: string
   updated: number
-  pine: boolean
 }
 
 export interface Model {

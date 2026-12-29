@@ -1,18 +1,20 @@
-import type { Thread } from '../shared/protocol.js'
+import { pineSessionKind, type Thread } from '../shared/protocol.js'
 import { pi } from './sdk.js'
 
+const sessionDir = process.argv[4]
+if (!sessionDir) throw new Error('Missing Pine session directory.')
 // Pi's listAll builds full searchable transcripts. Keep those temporary
 // allocations off the agent event loop and release the heap after indexing.
-const sessions = await pi.SessionManager.listAll()
-const customDir = process.argv[4]
-if (customDir) sessions.push(...await pi.SessionManager.listAll(customDir))
+const sessions = await pi.SessionManager.listAll(sessionDir)
 const index = new Map<string, Thread & { path: string }>()
 for (const s of sessions) {
+  const kind = pineSessionKind(s.id)
+  if (!kind) continue
   index.set(s.id, {
     id: s.id, path: s.path,
-    cwd: s.id.startsWith('pine-chat-') ? null : s.cwd,
+    cwd: kind === 'chat' ? null : s.cwd,
     title: (s.name || s.firstMessage || 'Untitled').replace(/\s+/g, ' ').trim().slice(0, 100),
-    updated: s.modified.getTime(), pine: s.id.startsWith('pine-'),
+    updated: s.modified.getTime(),
   })
 }
 process.send!([...index.values()].sort((a, b) => b.updated - a.updated))
