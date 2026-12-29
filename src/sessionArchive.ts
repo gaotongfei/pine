@@ -2,6 +2,7 @@ import type { Folder, Project } from '../shared/protocol'
 import type { Task } from './usePine'
 
 const storageKey = 'pine.archivedSessions'
+const starredKey = 'pine.starredSessions'
 const removedKey = 'pine.removedProjects'
 const worktreeKey = 'pine.worktreeOnArchive'
 
@@ -41,15 +42,24 @@ function readSet(key: string): Set<string> {
 }
 
 export const readArchive = () => readSet(storageKey)
+export const readStarred = () => readSet(starredKey)
 export const readRemovedProjects = () => readSet(removedKey)
 
-export function updateArchive(ids: ReadonlySet<string>, id: string, archived: boolean) {
+function updateSet(key: string, ids: ReadonlySet<string>, id: string, include: boolean) {
   const next = new Set(ids)
-  if (archived) next.add(id)
+  if (include) next.add(id)
   else next.delete(id)
-  if (next.size) localStorage.setItem(storageKey, JSON.stringify([...next]))
-  else localStorage.removeItem(storageKey)
+  if (next.size) localStorage.setItem(key, JSON.stringify([...next]))
+  else localStorage.removeItem(key)
   return next
+}
+
+export function updateArchive(ids: ReadonlySet<string>, id: string, archived: boolean) {
+  return updateSet(storageKey, ids, id, archived)
+}
+
+export function toggleStar(ids: ReadonlySet<string>, id: string) {
+  return updateSet(starredKey, ids, id, !ids.has(id))
 }
 
 export function projectRemoval(root: string, pinned: string[], history: ReturnType<typeof sessionLists>, projectOf: (cwd: string) => string) {
