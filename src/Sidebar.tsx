@@ -3,7 +3,7 @@ import {
   Archive, ArchiveRestore, Bell, Briefcase, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
   GitFork, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
 } from 'lucide-react'
-import { isProjectChat } from '../shared/protocol'
+import { isProjectChat, type Folder as FolderPath } from '../shared/protocol'
 import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
@@ -34,15 +34,15 @@ function TaskIcon({ t }: { t: Task }) {
   return <MessageCircle aria-label="Chat"/>
 }
 
-export type DialogName = 'settings' | 'search' | 'archive'
+export type DialogName = 'settings' | 'search' | { archive: FolderPath }
 
 type SidebarProps = {
-  pine: Pine; folders: string[]; pick: () => void; collapse: () => void
+  pine: Pine; folders: string[]; archives: Map<FolderPath, Task[]>; pick: () => void; collapse: () => void
   showDialog: (name: DialogName) => void; archive: (task: Task) => void
 }
 
-export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: SidebarProps) {
-  const { task, sessions, archived, newTask, openTask, projectOf, worktreeOf } = pine
+export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, archive }: SidebarProps) {
+  const { task, sessions, newTask, openTask, projectOf, worktreeOf } = pine
   const folderOf = (t: Task) => t.cwd && projectOf(t.cwd)
   const activeFolder = folderOf(task)
   const [expanded, set] = useState<Record<string, boolean>>({})
@@ -66,6 +66,16 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
         onClick={() => archive(t)}><Archive/></button>}
     </div>
   }
+  function archiveRow(folder: FolderPath) {
+    const count = archives.get(folder)?.length
+    if (!count) return null
+    const label = folder === null ? 'Archived chats' : 'Archived sessions'
+    const title = `${label} (${count})${folder ? ' · ' + folder : ''}`
+    return <button className="nav archive-link" title={title} aria-label={title} aria-haspopup="dialog"
+      onClick={() => showDialog({ archive: folder })}>
+      <Archive/><span className="truncate">{label}</span><span>({count})</span><ChevronRight className="push"/>
+    </button>
+  }
   const chats = sessions.filter(t => t.cwd === null && (!isDraft(t) || t.draft || t.files?.length))
   const visible = all ? folders : folders.filter((f, i) => i < 7 || activeFolder === f || sessions.some(t => folderOf(t) === f && t.running))
   return <ResizablePanel panel="sidebar">
@@ -77,9 +87,6 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
         <SquarePen/>New chat<Shortcut>⌘ N</Shortcut>
       </button>
       <button className="nav" onClick={() => showDialog('search')}><Search/>Search<Shortcut>⌘ K</Shortcut></button>
-      <button className="nav" onClick={() => showDialog('archive')}>
-        <Archive/>Archived sessions{!!archived.length && <small className="push">{archived.length}</small>}
-      </button>
     </div>
     <div className="side-scroll">
       <div className="section-label">Projects
@@ -89,12 +96,13 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
       {pine.loading && !folders.length && <div className="hint"><LoaderCircle className="spin"/>Loading history</div>}
       {visible.map((folder, i) => {
         const children = sessions.filter(t => folderOf(t) === folder)
+        const empty = !children.length && !archives.has(folder)
         const running = children.find(t => t.question) ?? children.find(t => t.running)
         const open = expanded[folder] ?? (i === 0 && !task.cwd)
         return <div key={folder} className="folder-group">
           <div className="folder-line">
             <button className="nav project" aria-expanded={open} title={folder} onClick={() => {
-              if (!children.length) newTask(folder)
+              if (empty) newTask(folder)
               set({ ...expanded, [folder]: !open })
             }}>
               {open ? <ChevronDown/> : <ChevronRight/>}
@@ -105,7 +113,8 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
           </div>
           {open && <div className="nested">
             {children.map(row)}
-            {!children.length && <button className="nav muted" onClick={() => newTask(folder)}><Plus/>New task</button>}
+            {empty && <button className="nav muted" onClick={() => newTask(folder)}><Plus/>New task</button>}
+            {archiveRow(folder)}
           </div>}
         </div>
       })}
@@ -114,7 +123,8 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
       </button>}
       <div className="section-label">Chats<button className="icon" title="New chat" onClick={() => newTask(null)}><Plus/></button></div>
       {chats.map(row)}
-      {!chats.length && <div className="hint">No standalone chats yet</div>}
+      {!chats.length && !archives.has(null) && <div className="hint">No standalone chats yet</div>}
+      {archiveRow(null)}
     </div>
     <div className="sidebar-footer">
       <PineMark size={19}/><strong>Pine</strong>
@@ -126,15 +136,16 @@ export function Sidebar({ pine, folders, pick, collapse, showDialog, archive }: 
   </ResizablePanel>
 }
 
-export function SearchDialog({ mode, folders, pine, close }: {
-  mode: Exclude<DialogName, 'settings'>; folders: string[]; pine: Pine; close: () => void
+export function SearchDialog({ archive, folders, pine, close }: {
+  archive?: { folder: FolderPath; sessions: Task[] }; folders: string[]; pine: Pine; close: () => void
 }) {
-  const archive = mode === 'archive'
+  const input = useRef<HTMLInputElement>(null)
   const [query, set] = useState('')
   const [index, select] = useState(0)
   const activeRow = useRef<HTMLButtonElement>(null)
   const q = query.trim().toLowerCase()
-  const sessions = (archive ? pine.archived : pine.sessions).filter(t => {
+  const sessions = (archive ? archive.sessions : pine.sessions).filter(t => {
+    if (archive) return !q || [t.title, pine.worktreeOf(t)?.label].join(' ').toLowerCase().includes(q)
     if (q === 'is:running') return !!t.running
     return (!isDraft(t) || t.draft) && [t.title, t.draft, t.cwd, t.cwd && pine.projectOf(t.cwd)].join(' ').toLowerCase().includes(q)
   })
@@ -146,11 +157,24 @@ export function SearchDialog({ mode, folders, pine, close }: {
     else pine.openTask(entry)
     close()
   }
+  useEffect(() => { input.current?.focus() }, [])
   useEffect(() => { activeRow.current?.scrollIntoView({ block: 'nearest' }) }, [index])
-  return <Dialog label={archive ? 'Archived sessions' : 'Search'} close={close}>
+  const label = !archive ? 'Search' : archive.folder ? 'Archived sessions in ' + nameOf(archive.folder) : 'Archived chats'
+  const placeholder = !archive ? 'Search tasks, chats, or project paths…' : archive.folder ? 'Search titles or branches…' : 'Search archived chats…'
+  return <Dialog label={label} close={close}>
+    {archive && <div className="dialog-heading">
+      <div className="row archive-heading">
+        {archive.folder ? <>
+          <Folder className="mint"/><span className="mint truncate" title={archive.folder}>{nameOf(archive.folder)}</span>
+          <ChevronRight/>Archived sessions
+        </> : <><MessageCircle className="mint"/>Archived chats</>}
+        <small>{archive.sessions.length}</small>
+      </div>
+      <Close onClick={close}/>
+    </div>}
     <div className="search-input">
-      {archive ? <Archive/> : <Search/>}
-      <input autoFocus placeholder={archive ? 'Search archived sessions…' : 'Search tasks, chats, or project paths…'} value={query}
+      <Search/>
+      <input ref={input} aria-label={placeholder} placeholder={placeholder} value={query}
         onChange={e => { set(e.target.value); select(0) }}
         onKeyDown={e => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -164,21 +188,25 @@ export function SearchDialog({ mode, folders, pine, close }: {
         }}/>
       <Shortcut>esc</Shortcut>
     </div>
-    <div className="search-results">
-      <div className="overline">{q ? entries.length + ' results' : archive ? 'Archived sessions' : 'Recent sessions'}</div>
+    <div className={'search-results' + (archive ? ' archive-results' : '')}>
+      {(!archive || q) && <div className="overline">{q ? entries.length + ' results' : 'Recent sessions'}</div>}
       {entries.map((item, i) => {
         const folder = typeof item === 'string'
         return <button key={folder ? item : item.id} className={'nav ' + (index === i ? 'active' : '')}
           ref={index === i ? activeRow : undefined} onClick={() => choose(item)}>
           {folder ? <Folder/> : <TaskIcon t={item}/>}
-          <span className="truncate">{folder ? 'New task in ' + nameOf(item) : item.title}</span>
-          {!folder && <WorktreeTag tree={pine.worktreeOf(item)}/>}
-          <small className="truncate">{folder ? item : item.cwd ? nameOf(pine.projectOf(item.cwd)) : 'Chat'}</small>
-          {archive && <span className="row restore"><ArchiveRestore/>Restore</span>}
+          {archive && !folder ? <>
+            <span className="truncate">{item.title}<WorktreeTag tree={pine.worktreeOf(item)}/></span>
+            <small>{ago(item.updated)}</small>
+            <span className="row restore"><ArchiveRestore/>Restore</span>
+          </> : <>
+            <span className="truncate">{folder ? 'New task in ' + nameOf(item) : item.title}</span>
+            {!folder && <WorktreeTag tree={pine.worktreeOf(item)}/>}
+            <small className="truncate">{folder ? item : item.cwd ? nameOf(pine.projectOf(item.cwd)) : 'Chat'}</small>
+          </>}
         </button>
       })}
-      {!entries.length && <p className="hint">{!archive ? 'No matching sessions or projects.' : q ? 'No matching archived sessions.' :
-        'Hover over a session in the sidebar and choose Archive to move it here.'}</p>}
+      {!entries.length && <p className="hint">{archive ? 'No matching archived sessions.' : 'No matching sessions or projects.'}</p>}
     </div>
     <div className="dialog-foot"><Shortcut>↑ ↓</Shortcut> Navigate <Shortcut>↵</Shortcut> {archive ? 'Restore and open' : 'Open'}</div>
   </Dialog>

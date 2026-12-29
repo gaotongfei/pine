@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  readArchive, readWorktreeChoice, sessionLists, updateArchive, worktreeForArchive, writeWorktreeChoice,
+  readArchive, readWorktreeChoice, sessionLists, sidebarHistory, updateArchive, worktreeForArchive, writeWorktreeChoice,
 } from '../src/sessionArchive.ts'
 
 const data = new Map()
@@ -71,6 +71,43 @@ test('archive follows session IDs across refresh and restart, without changing h
   assert.deepEqual(sessionLists(reloaded, readArchive()), { sessions: [refreshed, other], archived: [chat] })
   updateArchive(readArchive(), chat.id, false)
   assert.equal(readArchive().size, 0)
+})
+
+test('project archives use full roots, keep worktrees and project chats together, and separate standalone chats', () => {
+  const root = '/one/app', other = '/two/app'
+  const main = { id: 'main', cwd: root, updated: 1 }
+  const tree = { id: 'tree', cwd: '/worktrees/app/workspace-1/src', updated: 5 }
+  const removed = { id: 'removed', cwd: '/worktrees/app/workspace-2', updated: 3 }
+  const ask = { id: 'pine-ask-00000000-0000-0000-0000-000000000001', cwd: root, updated: 4 }
+  const sibling = { id: 'sibling', cwd: other, updated: 2 }
+  const chat = { id: 'chat', cwd: null, updated: 6 }
+  const tasks = { main, tree, removed, ask, sibling, chat }
+  const { archived } = sessionLists(tasks, new Set(Object.values(tasks).map(t => t.id)))
+  const projectOf = cwd => cwd === tree.cwd || cwd === removed.cwd ? root : cwd
+  const { folders, archives } = sidebarHistory(['/pinned', root], archived, projectOf)
+  assert.deepEqual(folders, ['/pinned', root, other])
+  assert.equal(archives.has('/pinned'), false)
+  assert.deepEqual(archives.get(root), [tree, ask, removed, main])
+  assert.deepEqual(archives.get(other), [sibling])
+  assert.deepEqual(archives.get(null), [chat])
+})
+
+test('an archive-only project stays reachable across reload and loses its archive row on last restore', () => {
+  const task = { id: 'a', cwd: '/only', updated: 1 }
+  const chat = { id: 'b', cwd: null, updated: 2 }
+  const tasks = { a: task, b: chat }
+  const history = () => {
+    const { sessions, archived } = sessionLists(tasks, readArchive())
+    return sidebarHistory(sessions.flatMap(t => t.cwd ? [t.cwd] : []), archived, cwd => cwd)
+  }
+  updateArchive(updateArchive(new Set(), task.id, true), chat.id, true)
+  assert.deepEqual(history().folders, [task.cwd])
+  assert.deepEqual(history().archives.get(task.cwd), [task])
+  updateArchive(readArchive(), task.id, false)
+  assert.deepEqual(history().folders, [task.cwd])
+  assert.deepEqual(history().archives, new Map([[null, [chat]]]))
+  updateArchive(readArchive(), chat.id, false)
+  assert.equal(history().archives.size, 0)
 })
 
 test('malformed archive data does not hide history and failed writes leave the current list intact', t => {
