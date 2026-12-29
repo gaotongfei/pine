@@ -18,7 +18,9 @@ import './styles.css'
 
 function App() {
   const [pinned, setPinned] = useState<string[]>(() => JSON.parse(localStorage.projects || '[]'))
-  const pine = usePine(pinned)
+  const [revision, setRevision] = useState(0)
+  const refresh = () => setRevision(r => r + 1)
+  const pine = usePine(pinned, refresh)
   const { task, sessions, newTask, setError, projectOf, runtime } = pine
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
@@ -32,14 +34,12 @@ function App() {
   const filesOpen = panel === 'changes' || panel === 'file'
   const [git, setGit] = useState<{ cwd: string; repo: Repository | null }>()
   const repo = git?.cwd === cwd ? git.repo : undefined
-  const [revision, setRevision] = useState(0)
   const running = sessions.filter(t => t.running)
   const hasAccount = pine.catalog?.providers.some(p => p.status)
   const canConnect = pine.catalog && !runtime.fatal && !running.length && !runtime.changing && !runtime.login
   const connectAccount = () => setDialog(canConnect ? 'connect' : 'settings')
   const folders = [...new Set([...pinned, ...sessions.flatMap(t => t.cwd ? [t.cwd] : [])].map(projectOf))]
   const inFolder = running.filter(t => t.cwd === cwd).length
-  const refresh = () => setRevision(r => r + 1)
 
   useEffect(() => {
     setGit(undefined)

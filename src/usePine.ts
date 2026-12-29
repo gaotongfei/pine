@@ -39,7 +39,7 @@ function fresh(cwd: Folder, workspace?: Workspace): Task {
   }
 }
 
-function applyUpdate(task: Task, event: Update): Partial<Task> {
+function applyUpdate(task: Task, event: Exclude<Update, { type: 'branch' }>): Partial<Task> {
   if (event.type === 'delta') return { partial: (task.partial ?? '') + event.text }
   if (event.type === 'worktree') return {
     cwd: event.cwd, creatingWorktree: false, running: task.running === 'Stopping' ? 'Stopping' : 'Starting Pi',
@@ -63,7 +63,7 @@ function applyUpdate(task: Task, event: Update): Partial<Task> {
   return { lines, partial: '' }
 }
 
-export function usePine(pinned: string[]) {
+export function usePine(pinned: string[], refreshGit: () => void) {
   const [first] = useState(() => fresh(null))
   const [tasks, setTasks] = useState<Record<string, Task>>({ [first.id]: first })
   const [archivedIds, setArchivedIds] = useState(readArchive)
@@ -104,9 +104,9 @@ export function usePine(pinned: string[]) {
     })
   }
 
-  function worktreeRemoved(path: string) {
+  function setWorktreeBranch(path: string, branch?: string) {
     setProjects(old => Object.fromEntries(Object.entries(old).map(([cwd, project]) =>
-      [cwd, project.worktree === path ? { ...project, branch: undefined } : project])))
+      [cwd, project.worktree === path ? { ...project, branch } : project])))
   }
 
   async function resolveProjects(paths: string[]) {
@@ -142,6 +142,11 @@ export function usePine(pinned: string[]) {
   }
 
   const runtime = useRuntime(event => {
+    if (event.type === 'branch') {
+      setWorktreeBranch(event.worktree, event.branch)
+      refreshGit()
+      return
+    }
     if (event.type === 'worktree') setProjects(old => ({ ...old, [event.cwd]: event.project }))
     patch(event.id, old => applyUpdate(old, event))
     if (event.type === 'question' && event.question && (selected.current !== event.id || !document.hasFocus())) {
@@ -307,7 +312,7 @@ export function usePine(pinned: string[]) {
   return {
     task, sessions, archived, model, models, catalog, level, loading, fatal, error, runtime,
     update: (changes: Partial<Task>) => patch(active, changes),
-    archiveTree: (t: Task) => worktreeForArchive(t, sessions, projects), worktreeRemoved,
+    archiveTree: (t: Task) => worktreeForArchive(t, sessions, projects), worktreeRemoved: setWorktreeBranch,
     refresh, newTask, openTask, setArchived, send, answer, stop, setError, projectOf, worktreeOf, syncBranches,
   }
 }

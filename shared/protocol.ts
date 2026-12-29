@@ -111,6 +111,7 @@ export type Update = { id: string } & (
   | { type: 'title'; text: string }
   | { type: 'nextStep'; text: string; replyAt: number }
   | { type: 'worktree'; cwd: string; project: Project }
+  | { type: 'branch'; worktree: string; branch: string }
   | { type: 'queue'; steering: string[]; followUp: string[] }
   | { type: 'question'; question: Question | null }
   | { type: 'line'; line: Line }

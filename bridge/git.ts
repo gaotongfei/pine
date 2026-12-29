@@ -125,6 +125,11 @@ async function changes(root: string): Promise<Change[]> {
   }))
 }
 
+async function localBranches(cwd: string) {
+  const raw = await git(cwd, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads')
+  return raw.split('\n').filter(Boolean)
+}
+
 export async function repository(cwd: string): Promise<Repository | null> {
   const root = await git(cwd, 'rev-parse', '--show-toplevel').then(s => s.trimEnd()).catch(error => {
     // Only a genuine non-repository should default to editing in place. Broken
@@ -135,17 +140,16 @@ export async function repository(cwd: string): Promise<Repository | null> {
   if (!root) return null
   const [current, branches, worktrees, files] = await Promise.all([
     git(root, 'branch', '--show-current'),
-    git(root, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads'),
+    localBranches(root),
     git(root, 'worktree', 'list', '--porcelain', '-z'),
     changes(root),
   ])
   const branch = current.trim()
-  const names = branches.split('\n').filter(Boolean)
   return {
     root, branch: branch || 'Detached HEAD',
     // An unborn branch has a name but no ref. A detached HEAD has no branch name.
-    hasHead: !branch || names.includes(branch),
-    branches: names, changes: files, trees: parseTrees(worktrees),
+    hasHead: !branch || branches.includes(branch),
+    branches, changes: files, trees: parseTrees(worktrees),
   }
 }
 
@@ -216,7 +220,67 @@ export async function openPullRequest(url: string) {
   await run('/usr/bin/open', [url], { timeout: 5000 })
 }
 
-// Validate the folder and pin HEAD before waiting for the model to suggest a title.
+function branchFromTitle(title: string) {
+  // Only keep words, never path or ref syntax. Never use the raw prompt as a fallback.
+  const words = title.normalize('NFKC').toLowerCase().slice(0, 48).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
+  return words?.join('-')
+}
+
+function availableBranch(base: string, branches: string[]) {
+  // A branch like feature/demo also prevents creating feature.
+  const taken = new Set(branches.map(branch => branch.split('/')[0]))
+  let name = base
+  for (let n = 2; taken.has(name); n++) name = `${base}-${n}`
+  return name
+}
+
+async function addWorktree(cwd: string, trees: Repository['trees'], branches: string[], head: string, requested?: string) {
+  const root = trees[0].path
+  const container = join(worktreesDir, basename(root))
+  await mkdir(container, { recursive: true })
+  // Match the canonical paths Git reports, including when ~/.pine is a symlink.
+  const parent = await realpath(container)
+  for (let n = 1; ; n++) {
+    const folder = `workspace-${n}`
+    const worktree = join(parent, folder)
+    if (trees.some(tree => tree.path === worktree)) continue
+    // A conversation still points here even if its branch and checkout were deleted.
+    if (await lstat(rootFile(worktree)).catch(() => false)) continue
+    // Reserve the directory atomically, including across parallel first sends.
+    try {
+      await mkdir(worktree)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+      throw error
+    }
+    try {
+      const branch = requested ?? availableBranch(folder, branches)
+      const args = branches.includes(branch) ? [worktree, branch] : ['-b', branch, worktree, head]
+      await git(cwd, 'worktree', 'add', '-q', ...args)
+      await rememberRoot(worktree, root)
+      return { root, worktree, branch }
+    } catch (error) {
+      await rmdir(worktree).catch(() => {})
+      throw error
+    }
+  }
+}
+
+// Select unique names against fresh refs. Git also shares a temporary reflog across branch renames.
+const branchWrites = new Map<string, Promise<unknown>>()
+
+async function writeBranch<T>(root: string, write: () => Promise<T>) {
+  const previous = branchWrites.get(root) ?? Promise.resolve()
+  const pending = previous.then(write, write)
+  branchWrites.set(root, pending)
+  try {
+    return await pending
+  } finally {
+    if (branchWrites.get(root) === pending) branchWrites.delete(root)
+  }
+}
+
+// Pin HEAD and validate the subfolder before waiting for the title.
 export async function prepareTaskWorktree(cwd: string) {
   const [raw, prefix, head] = await Promise.all([
     git(cwd, 'worktree', 'list', '--porcelain', '-z'),
@@ -225,45 +289,36 @@ export async function prepareTaskWorktree(cwd: string) {
   ])
   if (!head) throw new Error('Make an initial commit before creating a worktree, or choose Current folder.')
   const trees = parseTrees(raw)
-  const root = trees[0].path
   // Preserve a selected subfolder without silently widening it to the repo root.
   const subdir = prefix.trimEnd().replace(/\/$/, '')
   if (subdir) {
     const type = await git(cwd, 'cat-file', '-t', `${head}:${subdir}`).catch(() => '')
     if (type.trim() !== 'tree') throw new Error('This folder is not in HEAD. Commit it first or choose Current folder.')
   }
-  return async function add(title: string) {
-    // Only keep words, never path or ref syntax.
-    const words = title.normalize('NFKC').toLowerCase().slice(0, 48).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)
-    const base = words?.join('-') ?? 'task'
-    const branches = await git(cwd, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads')
-    // A branch like feature/demo also prevents creating feature.
-    const taken = new Set(branches.split('\n').map(branch => branch.split('/')[0]))
-    const parent = join(worktreesDir, basename(root))
-    await mkdir(parent, { recursive: true })
-    for (let n = 1; ; n++) {
-      const name = n === 1 ? base : `${base}-${n}`
-      const worktree = join(parent, name)
-      if (taken.has(name) || trees.some(tree => tree.path === worktree)) continue
-      // A conversation still points here even if its branch and checkout were deleted.
-      if (await lstat(rootFile(worktree)).catch(() => false)) continue
-      // Reserve the directory atomically so identical titles can run in parallel.
-      try {
-        await mkdir(worktree)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
-        throw error
-      }
-      try {
-        await git(cwd, 'worktree', 'add', '-q', '-b', name, worktree, head)
-        await rememberRoot(worktree, root)
-        return { cwd: join(worktree, subdir), project: { root, worktree, branch: name } }
-      } catch (error) {
-        await rmdir(worktree).catch(() => {})
-        throw error
-      }
-    }
+  return function add(title?: string) {
+    return writeBranch(trees[0].path, async () => {
+      const branches = await localBranches(cwd)
+      const base = title && branchFromTitle(title)
+      const project = await addWorktree(cwd, trees, branches, head, base ? availableBranch(base, branches) : undefined)
+      return { cwd: join(project.worktree, subdir), project }
+    })
   }
+}
+
+export async function renameTaskBranch({ root, worktree, branch }: Required<Project>, title: string, signal?: AbortSignal) {
+  const base = branchFromTitle(title)
+  if (!base || base === branch) return
+  return writeBranch(root, async () => {
+    const [raw, branches] = await Promise.all([
+      git(worktree, 'worktree', 'list', '--porcelain', '-z'), localBranches(worktree),
+    ])
+    // A delayed response must not rename a branch the user switched to or moved elsewhere.
+    const trees = parseTrees(raw)
+    if (signal?.aborted || trees[0]?.path !== root || !trees.some(t => t.path === worktree && t.branch === branch)) return
+    const name = availableBranch(base, branches)
+    await git(worktree, 'branch', '-m', branch, name)
+    return name
+  })
 }
 
 export async function patch({ cwd, path }: { cwd: string; path: string }) {
@@ -306,10 +361,8 @@ export async function manage({ cwd, action, value, expectedBranch }: GitAction, 
   if (!value || value.startsWith('-') || value.includes('\0')) throw new Error('Invalid branch name')
   await git(root, 'check-ref-format', '--branch', value)
   if (action === 'addTree') {
-    const folder = resolve(dirname(root), basename(root) + '-' + value.replaceAll('/', '-'))
-    const args = branches.includes(value) ? [folder, value] : ['-b', value, folder, 'HEAD']
-    await git(root, 'worktree', 'add', ...args)
-    return folder
+    const project = await addWorktree(root, trees, branches, 'HEAD', value)
+    return project.worktree
   }
   if (isBusy(root)) throw new Error('Wait for running tasks before changing branches.')
   if (repo.changes.length) throw new Error('Commit or stash changes first, or create a worktree.')

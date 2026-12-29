@@ -37,8 +37,10 @@ const nextStepRequests = []
 const stepPending = Promise.withResolvers()
 const stepCancelled = Promise.withResolvers()
 const releaseTitle = Promise.withResolvers()
-const namingWorktree = Promise.withResolvers()
 const releaseWorktreeTitle = Promise.withResolvers()
+const beforeCheckout = Promise.withResolvers()
+const namingWorktree = Promise.withResolvers()
+const worktreeTitleCancelled = Promise.withResolvers()
 const server = createServer(async (req, res) => {
   let raw = ''
   for await (const chunk of req) raw += chunk
@@ -68,9 +70,15 @@ const server = createServer(async (req, res) => {
   }
   if (naming) {
     if (text === 'slow title') await releaseTitle.promise
+    if (text === 'slow worktree title') await releaseWorktreeTitle.promise
     if (text === 'stop before checkout') {
+      beforeCheckout.resolve()
+      return
+    }
+    if (text === 'wait for stop' && /Git branch/.test(body.messages[0].content)) {
       namingWorktree.resolve()
-      await releaseWorktreeTitle.promise
+      res.once('close', () => worktreeTitleCancelled.resolve())
+      return
     }
     send({ role: 'assistant', content: '  “' })
     send({ content: text.startsWith('write: ') ? 'Update   answer.txt / output!”  ' : 'First   request summary”  ' })
@@ -407,7 +415,43 @@ function gitProject() {
   return { cwd, folder }
 }
 
-test('parallel tasks reuse their AI titles for unique worktrees and resume in the same subfolder', async () => {
+test('after five seconds a temporary branch lets replies and follow-ups finish before the same request renames it', { timeout: 12000 }, async t => {
+  const { cwd } = gitProject()
+  const message = { ...input(cwd, 'slow worktree title'), newWorktree: true }
+  const events = []
+  const renamed = Promise.withResolvers()
+  t.after(() => releaseWorktreeTitle.resolve())
+  const before = titleRequests.length
+  const started = performance.now()
+  let checkoutAt
+  await prompt(message, e => {
+    events.push(e)
+    if (e.type === 'worktree') checkoutAt = performance.now()
+    if (e.type === 'branch') renamed.resolve(e)
+  })
+  const tree = events[0]
+  assert.equal(tree.type, 'worktree')
+  assert.ok(checkoutAt - started >= 4900, 'checkout should wait for the five-second naming window')
+  assert.equal(tree.project.branch, 'workspace-1')
+  assert.equal(tree.cwd, join(pine, 'worktrees', basename(cwd), 'workspace-1'))
+  assert.equal((await repository(tree.cwd)).branch, tree.project.branch)
+  assert.equal(events.some(e => e.type === 'title' || e.type === 'branch'), false)
+  assert.deepEqual(runningFolders(), [])
+  await prompt({ ...input(tree.cwd, 'follow up'), id: message.id }, () => {})
+  releaseWorktreeTitle.resolve()
+  assert.deepEqual(await renamed.promise, {
+    id: message.id, type: 'branch', worktree: tree.cwd, branch: 'first-request-summary',
+  })
+  assert.equal((await repository(tree.cwd)).branch, 'first-request-summary')
+  assert.equal(events.filter(e => e.type === 'worktree').length, 1)
+  assert.equal(titleRequests.length, before + 1)
+  assert.deepEqual(history(message.id).lines.map(l => l.text), ['slow worktree title', 'Hello there!', 'follow up', 'Hello there!'])
+  const saved = (await list()).find(t => t.id === message.id)
+  assert.equal(saved.cwd, tree.cwd)
+  assert.equal(saved.title, 'First request summary')
+})
+
+test('parallel tasks start directly on unique branches for fast titles and resume in the same subfolder', { timeout: 12000 }, async () => {
   const { cwd, folder } = gitProject()
   const before = titleRequests.length
   async function edit(content) {
@@ -422,26 +466,28 @@ test('parallel tasks reuse their AI titles for unique worktrees and resume in th
     })
     const tree = events[0]
     assert.equal(tree.type, 'worktree')
+    assert.match(tree.project.branch, /^update-answer-txt-output(-2)?$/)
+    assert.equal(events.some(e => e.type === 'branch'), false)
     assert.equal(tree.project.root, cwd)
-    assert.equal(tree.project.worktree, join(pine, 'worktrees', basename(cwd), tree.project.branch))
     assert.equal(tree.cwd, join(tree.project.worktree, 'app src'))
     assert.equal(readFileSync(join(tree.cwd, 'answer.txt'), 'utf8'), content)
     return tree
   }
   const [a, b] = await Promise.all([edit('one'), edit('two')])
   assert.deepEqual(activeTools(), coding)
-  assert.notEqual(a.cwd, b.cwd)
+  const parent = join(pine, 'worktrees', basename(cwd))
+  assert.deepEqual([a.project.worktree, b.project.worktree].sort(), [join(parent, 'workspace-1'), join(parent, 'workspace-2')])
   assert.deepEqual((await previewFile({ id: a.id, href: 'answer.txt#L1', cwd: folder })).lines, ['one'])
   await assert.rejects(previewFile({ id: a.id, href: join(b.cwd, 'answer.txt') }), /inside this project/)
   assert.equal(readFileSync(join(folder, 'answer.txt'), 'utf8'), 'local changes')
   const repo = await repository(cwd)
   assert.equal(repo.branch, 'main')
-  assert.deepEqual(repo.trees.map(t => t.branch).sort(), ['main', 'update-answer-txt-output', 'update-answer-txt-output-2'])
+  assert.deepEqual(repo.branches.sort(), ['main', 'update-answer-txt-output', 'update-answer-txt-output-2'])
+  assert.deepEqual(repo.trees.map(t => t.branch).sort(), repo.branches)
   assert.deepEqual(await projects([a.cwd, b.cwd]), { [a.cwd]: a.project, [b.cwd]: b.project })
   const threads = await list()
   for (const tree of [a, b]) {
-    const name = basename(tree.project.worktree)
-    assert.equal(repo.trees.find(t => t.path === tree.project.worktree).branch, name)
+    assert.equal(repo.trees.find(t => t.path === tree.project.worktree).branch, tree.project.branch)
     const saved = threads.find(t => t.id === tree.id)
     assert.equal(saved.cwd, tree.cwd)
     assert.equal(saved.title, 'Update answer.txt / output!')
@@ -503,32 +549,57 @@ test('new tasks remember their project after Git removes the only checkout and b
   assert.deepEqual((await projects([cwd]))[cwd], { root: worktree })
 })
 
-test('a failed summary uses a unique fallback without putting the prompt in Git', async () => {
+test('a failed summary keeps the temporary branch without putting the prompt in Git', { timeout: 12000 }, async () => {
   const { cwd } = gitProject()
-  execFileSync('git', ['branch', 'task'], { cwd })
+  execFileSync('git', ['branch', 'workspace-1/existing'], { cwd })
   const before = titleRequests.length
+  const named = Promise.withResolvers()
   const events = []
-  await prompt({ ...input(cwd, 'title unavailable'), newWorktree: true }, e => events.push(e))
+  await prompt({ ...input(cwd, 'title unavailable'), newWorktree: true }, e => {
+    events.push(e)
+    if (e.type === 'title') named.resolve(e.text)
+  })
+  assert.equal(await named.promise, 'title unavailable')
   const tree = events.find(e => e.type === 'worktree')
-  assert.equal((await repository(tree.cwd)).branch, 'task-2')
-  assert.equal(events.find(e => e.type === 'title').text, 'title unavailable')
+  assert.equal(basename(tree.cwd), 'workspace-1')
+  assert.equal((await repository(tree.cwd)).branch, 'workspace-1-2')
+  assert.equal(events.some(e => e.type === 'branch'), false)
   assert.equal(history(tree.id).lines.at(-1).text, 'Hello there!')
   assert.equal(titleRequests.length, before + 1)
 })
 
-test('stopping during naming leaves no worktree or session and allows retry', { timeout: 12000 }, async t => {
+test('stopping during the naming window leaves the worktree draft retryable', { timeout: 12000 }, async () => {
   const { cwd } = gitProject()
   const message = { ...input(cwd, 'stop before checkout'), newWorktree: true }
   const before = requests.length
-  t.after(() => releaseWorktreeTitle.resolve())
   const waiting = prompt(message, () => {})
-  await namingWorktree.promise
+  await beforeCheckout.promise
   await stop(message.id)
   assert.equal((await waiting).stopped, true)
   assert.equal(requests.length, before)
   assert.equal((await repository(cwd)).trees.length, 1)
   assert.throws(() => history(message.id), /Session not found/)
   await prompt({ ...message, text: 'retry' }, () => {})
+  assert.equal((await repository(cwd)).trees.length, 2)
+})
+
+test('stopping a running worktree task cancels pending naming and preserves its checkout', { timeout: 12000 }, async () => {
+  const { cwd } = gitProject()
+  const message = { ...input(cwd, 'wait for stop'), newWorktree: true }
+  const ready = Promise.withResolvers()
+  const events = []
+  const waiting = prompt(message, e => {
+    events.push(e)
+    if (e.type === 'delta') ready.resolve()
+  })
+  await Promise.all([namingWorktree.promise, ready.promise])
+  await stop(message.id)
+  assert.equal((await waiting).stopped, true)
+  await worktreeTitleCancelled.promise
+  const tree = events[0]
+  assert.equal((await repository(tree.cwd)).branch, tree.project.branch)
+  assert.equal(events.some(e => e.type === 'branch'), false)
+  await prompt({ ...input(tree.cwd, 'retry'), id: message.id }, () => {})
   assert.equal((await repository(cwd)).trees.length, 2)
 })
 
