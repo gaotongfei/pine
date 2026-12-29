@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { beforeEach, test } from 'node:test'
 import {
-  readArchive, readWorktreeChoice, sessionLists, sidebarHistory, updateArchive, worktreeForArchive, writeWorktreeChoice,
+  projectRemoval, readArchive, readRemovedProjects, readWorktreeChoice, saveProjectRemoval,
+  sessionLists, sidebarHistory, updateArchive, worktreeForArchive, writeWorktreeChoice,
 } from '../src/sessionArchive.ts'
 
 const data = new Map()
+beforeEach(() => data.clear())
 Object.defineProperty(globalThis, 'localStorage', { value: {
   getItem: key => data.get(key) ?? null,
   setItem: (key, value) => data.set(key, value),
@@ -108,6 +110,81 @@ test('an archive-only project stays reachable across reload and loses its archiv
   assert.deepEqual(history().archives, new Map([[null, [chat]]]))
   updateArchive(readArchive(), chat.id, false)
   assert.equal(history().archives.size, 0)
+})
+
+test('removal archives work and project chats together, unpins every alias and keeps history on reopen', () => {
+  writeWorktreeChoice('delete')
+  const root = '/one/app', other = '/two/app', nested = root + '/other-repo'
+  const tree = '/worktrees/app/workspace-1'
+  const projectOf = path => [root + '/src', tree, tree + '/src'].includes(path) ? root : path
+  const pinned = [root, other, tree, nested, root + '/src']
+  const tasks = {
+    main: { id: 'main', cwd: root, updated: 1 },
+    work: { id: 'work', cwd: tree + '/src', updated: 2 },
+    ask: { id: 'pine-ask-00000000-0000-0000-0000-000000000001', cwd: root + '/src', updated: 3 },
+    old: { id: 'old', cwd: root, updated: 4 },
+    other: { id: 'other', cwd: other, updated: 5, running: 'Working' },
+    nested: { id: 'nested', cwd: nested, updated: 6 },
+    chat: { id: 'chat', cwd: null, updated: 7 },
+  }
+  const prior = new Set(['old', 'earlier'])
+  const plan = projectRemoval(root, pinned, sessionLists(tasks, prior), projectOf)
+  assert.equal(plan.blocked, '')
+  saveProjectRemoval(plan, prior, new Set(['/earlier']))
+  assert.deepEqual(readArchive(), new Set(['old', 'earlier', 'main', 'work', tasks.ask.id]))
+  assert.equal(readWorktreeChoice(), 'delete')
+  const pins = JSON.parse(data.get('projects'))
+  assert.deepEqual(pins, [other, nested])
+  const { sessions, archived } = sessionLists(tasks, readArchive())
+  assert.deepEqual(sessions, [tasks.chat, tasks.nested, tasks.other])
+  const removed = readRemovedProjects()
+  assert.deepEqual(removed, new Set(['/earlier', root]))
+  assert.deepEqual(sidebarHistory(pins, archived, projectOf, removed).folders, pins)
+  const reopened = sidebarHistory([root, ...pins], archived, projectOf, removed)
+  assert.deepEqual(reopened.folders, [root, ...pins])
+  assert.deepEqual(reopened.archives.get(root), [tasks.old, tasks.ask, tasks.work, tasks.main])
+  updateArchive(readArchive(), 'work', false)
+  assert.ok(sessionLists(tasks, readArchive()).sessions.includes(tasks.work))
+})
+
+test('removing an archive-only project or a pin with an empty draft adds no phantom sessions', () => {
+  const projectOf = path => path
+  const archived = [{ id: 'old', cwd: '/old', updated: 1 }, { id: 'keep', cwd: '/keep', updated: 2 }]
+  const history = { archived, sessions: [{ id: 'empty', cwd: '/new', updated: 0 }] }
+  const old = projectRemoval('/old', ['/new'], history, projectOf)
+  saveProjectRemoval(old, new Set(['old', 'keep']), new Set())
+  const fresh = projectRemoval('/new', old.pinned, history, projectOf)
+  assert.deepEqual(fresh.drafts, ['empty'])
+  saveProjectRemoval(fresh, readArchive(), readRemovedProjects())
+  assert.deepEqual(readArchive(), new Set(['old', 'keep']))
+  assert.deepEqual(readRemovedProjects(), new Set(['/old']))
+  assert.deepEqual(JSON.parse(data.get('projects')), [])
+  assert.deepEqual(sidebarHistory([], archived, projectOf, readRemovedProjects()).folders, ['/keep'])
+})
+
+test('a running task, pending question or unsent content blocks the entire project removal', () => {
+  const task = { id: 'task', cwd: '/app', updated: 1 }
+  for (const blocker of [{ running: 'Working' }, { question: {} }, { draft: 'Unsent' }, { files: [{}], updated: 0 }]) {
+    const sibling = { ...task, id: 'sibling', ...blocker }
+    const plan = projectRemoval('/app', ['/app'], { sessions: [task, sibling], archived: [] }, path => path)
+    assert.ok(plan.blocked)
+    assert.throws(() => saveProjectRemoval(plan, new Set(), new Set()))
+  }
+  assert.equal(data.size, 0)
+})
+
+test('a failed bulk archive rolls back project visibility and pins', t => {
+  data.set('projects', '["/app"]')
+  data.set('pine.archivedSessions', '["old"]')
+  const before = new Map(data)
+  t.mock.method(localStorage, 'setItem', (key, value) => {
+    if (key === 'pine.archivedSessions') throw new Error('Storage full')
+    data.set(key, value)
+  })
+  const sessions = [{ id: 'task', cwd: '/app', updated: 1 }]
+  const plan = projectRemoval('/app', ['/app'], { sessions, archived: [] }, path => path)
+  assert.throws(() => saveProjectRemoval(plan, readArchive(), readRemovedProjects()), /Storage full/)
+  assert.deepEqual(data, before)
 })
 
 test('malformed archive data does not hide history and failed writes leave the current list intact', t => {

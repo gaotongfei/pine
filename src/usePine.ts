@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Attachment, Folder, Line, Project, Question, Repository, SendMode, Thread, Update } from '../shared/protocol'
 import { notify, request } from './bridge'
-import { readArchive, sessionLists, updateArchive, worktreeForArchive } from './sessionArchive'
+import {
+  projectRemoval, readArchive, readRemovedProjects, saveProjectRemoval, sessionLists, updateArchive, worktreeForArchive,
+  type ProjectRemoval,
+} from './sessionArchive'
 import { useRuntime } from './useRuntime'
 
 export type Workspace = 'worktree' | 'chat' | 'local'
@@ -67,11 +70,12 @@ export function usePine(pinned: string[], refreshGit: () => void) {
   const [first] = useState(() => fresh(null))
   const [tasks, setTasks] = useState<Record<string, Task>>({ [first.id]: first })
   const [archivedIds, setArchivedIds] = useState(readArchive)
+  const [removedProjects, setRemovedProjects] = useState(readRemovedProjects)
   const [active, setActive] = useState(first.id)
   const selected = useRef(active)
   const [projects, setProjects] = useState<Record<string, Project>>({})
   const [revision, checkHistory] = useState(0)
-  const [loading, setLoading] = useState(false)
+  const [historyStatus, setHistoryStatus] = useState<'loading' | 'ready' | 'failed'>()
   const [error, setError] = useState('')
   const task = tasks[active]
   const { sessions, archived } = sessionLists(tasks, archivedIds)
@@ -115,11 +119,12 @@ export function usePine(pinned: string[], refreshGit: () => void) {
   }
 
   async function refresh() {
-    setLoading(true)
+    setHistoryStatus('loading')
     const started = Date.now()
     try {
       const threads = await request('list', null)
-      await resolveProjects([...pinned, ...threads.flatMap(t => t.cwd ? [t.cwd] : [])])
+      // Older, deleted worktrees may need the original checkout to resolve their archive group after unpinning.
+      await resolveProjects([...pinned, ...removedProjects, ...threads.flatMap(t => t.cwd ? [t.cwd] : [])])
       checkHistory(v => v + 1)
       setTasks(previous => {
         const next: Record<string, Task> = {}
@@ -134,10 +139,10 @@ export function usePine(pinned: string[], refreshGit: () => void) {
         }
         return next
       })
+      setHistoryStatus('ready')
     } catch (e) {
+      setHistoryStatus('failed')
       setError(reason(e))
-    } finally {
-      setLoading(false)
     }
   }
 
@@ -244,6 +249,34 @@ export function usePine(pinned: string[], refreshGit: () => void) {
     return true
   }
 
+  function planRemoval(root: string) {
+    const plan = projectRemoval(projectOf(root), pinned, { sessions, archived }, projectOf)
+    if (historyStatus === 'loading' || runtime.changing) plan.blocked = 'Wait for history to finish loading.'
+    else if (historyStatus !== 'ready' || (pinned.includes(root) && !projects[root])) {
+      plan.blocked = 'Refresh history in Settings before removing a project.'
+    }
+    return plan
+  }
+
+  function removeProject(plan: ProjectRemoval) {
+    try {
+      const { ids, roots } = saveProjectRemoval(plan, archivedIds, removedProjects)
+      setArchivedIds(ids)
+      setRemovedProjects(roots)
+    } catch (e) {
+      setError('Could not remove project: ' + reason(e))
+      return false
+    }
+    // Empty drafts have no saved history to archive.
+    if (plan.drafts.length) setTasks(all => {
+      const next = { ...all }
+      for (const id of plan.drafts) delete next[id]
+      return next
+    })
+    if (plan.ids.includes(active) || plan.drafts.includes(active)) newTask(null)
+    return true
+  }
+
   const models = catalog?.models ?? []
   const model = models.find(m => m.key === task.model) ?? models.find(m => m.key === catalog?.defaultModel)
   const level = [task.level, catalog?.defaultLevel, 'medium'].find(l => l && model?.levels.includes(l)) ?? model?.levels[0] ?? 'off'
@@ -310,7 +343,8 @@ export function usePine(pinned: string[], refreshGit: () => void) {
   }
 
   return {
-    task, sessions, archived, model, models, catalog, level, loading, fatal, error, runtime,
+    task, sessions, archived, model, models, catalog, level, loading: historyStatus === 'loading', fatal, error, runtime,
+    removedProjects, planRemoval, removeProject,
     update: (changes: Partial<Task>) => patch(active, changes),
     archiveTree: (t: Task) => worktreeForArchive(t, sessions, projects), worktreeRemoved: setWorktreeBranch,
     refresh, newTask, openTask, setArchived, send, answer, stop, setError, projectOf, worktreeOf, syncBranches,

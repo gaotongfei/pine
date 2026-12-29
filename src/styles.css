@@ -92,7 +92,9 @@ kbd { margin-left: auto; display: inline-flex; gap: 2px; align-items: center; fo
 .folder-line .project:hover { background: none }
 .project svg:first-child { width: 13px; color: #797d85; stroke-width: 2 }
 .project svg:nth-child(2) { margin-right: 1px }
-.folder-line .plus { width: 26px; height: 26px; opacity: 0; margin-right: 3px }
+.folder-line .icon { min-width: 26px; height: 26px }
+.folder-line:not(:hover, :focus-within) .remove-project { display: none }
+.folder-line .plus { opacity: 0; margin-right: 3px }
 .folder-line:hover .plus, .plus:focus-visible, .folder-line:has([aria-expanded=true]) .plus { opacity: 1 }
 .nested { padding-left: 20px; margin: 1px 0 4px 12px; border-left: 1px solid var(--edge); container-type: inline-size }
 .nested .nav { margin-left: -13px; width: calc(100% + 13px) }

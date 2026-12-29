@@ -11,7 +11,7 @@ import { Close, PineMark } from './common'
 import { Composer } from './Composer'
 import { GitPanel, PullRequestLink } from './GitPanel'
 import { readWorktreeChoice, sidebarHistory, writeWorktreeChoice, type ArchiveWorktree } from './sessionArchive'
-import { ArchiveDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
+import { ArchiveDialog, RemoveProjectDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
 import { isDraft, nameOf, reason, usePine, type Task, type Workspace } from './usePine'
 import './styles.css'
@@ -39,7 +39,8 @@ function App() {
   const canConnect = pine.catalog && !runtime.fatal && !running.length && !runtime.changing && !runtime.login
   const connectAccount = () => setDialog(canConnect ? 'connect' : 'settings')
   const folders = [...new Set([...pinned, ...sessions.flatMap(t => t.cwd ? [t.cwd] : [])].map(projectOf))]
-  const history = sidebarHistory(folders, pine.archived, projectOf)
+  const history = sidebarHistory(folders, pine.archived, projectOf, pine.removedProjects)
+  const removal = typeof dialog === 'object' && 'remove' in dialog ? pine.planRemoval(dialog.remove) : undefined
   const archiveView = typeof dialog === 'object' && 'archive' in dialog
     ? { folder: dialog.archive, sessions: history.archives.get(dialog.archive) ?? [] } : undefined
   const pendingArchive = typeof dialog === 'object' && 'tree' in dialog ? dialog : undefined
@@ -73,8 +74,10 @@ function App() {
   }, [cwd, revision, inFolder, runtime.status, runtime.fatal])
 
   useEffect(() => {
-    try { localStorage.projects = JSON.stringify(pinned) }
-    catch (e) { setError('Could not save pinned projects: ' + reason(e)) }
+    try {
+      const value = JSON.stringify(pinned)
+      if (localStorage.projects !== value) localStorage.projects = value
+    } catch (e) { setError('Could not save pinned projects: ' + reason(e)) }
   }, [pinned])
 
   function removed(path: string) {
@@ -201,6 +204,10 @@ function App() {
     </main>
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}
     {dialog === 'connect' && <ConnectAccount pine={pine} close={() => setDialog(undefined)}/>}
+    {removal && <RemoveProjectDialog plan={removal} close={() => setDialog(undefined)} remove={() => {
+      if (pine.removeProject(removal)) setPinned(removal.pinned)
+      setDialog(undefined)
+    }}/>}
     {pendingArchive && <ArchiveDialog {...pendingArchive} close={() => setDialog(undefined)}
       choose={(choice, remember) => archive(pendingArchive.task, choice, remember)}/>}
     {(dialog === 'search' || archiveView) && <SearchDialog {...{ folders, pine }} archive={archiveView} close={() => setDialog(undefined)}/>}

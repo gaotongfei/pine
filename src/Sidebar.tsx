@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Archive, ArchiveRestore, Bell, Briefcase, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
+  Archive, ArchiveRestore, Bell, Briefcase, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderMinus, FolderOpen, FolderPlus,
   GitFork, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
 } from 'lucide-react'
 import { isProjectChat, type Folder as FolderPath } from '../shared/protocol'
@@ -8,7 +8,7 @@ import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
 import { ResizablePanel } from './ResizablePanel'
-import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type WorktreeChoice } from './sessionArchive'
+import { readWorktreeChoice, writeWorktreeChoice, type ArchiveWorktree, type ProjectRemoval, type WorktreeChoice } from './sessionArchive'
 import { canArchive, isDraft, nameOf, reason, type Pine, type Task } from './usePine'
 
 const buildBranch = import.meta.env.VITE_PINE_BUILD_BRANCH
@@ -34,7 +34,7 @@ function TaskIcon({ t }: { t: Task }) {
   return <MessageCircle aria-label="Chat"/>
 }
 
-export type DialogName = 'settings' | 'search' | { archive: FolderPath }
+export type DialogName = 'settings' | 'search' | { archive: FolderPath } | { remove: string }
 
 type SidebarProps = {
   pine: Pine; folders: string[]; archives: Map<FolderPath, Task[]>; pick: () => void; collapse: () => void
@@ -109,6 +109,8 @@ export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, a
               {open ? <FolderOpen/> : <Folder/>}<span className="truncate">{nameOf(folder)}</span>
               {!open && (running ? <TaskIcon t={running}/> : children.some(t => t.unread) && <span className="unread"/>)}
             </button>
+            <button className="icon remove-project" title="Remove project from Pine" aria-label={'Remove project: ' + folder}
+              aria-haspopup="dialog" onClick={() => showDialog({ remove: folder })}><FolderMinus/></button>
             <button title={'New task in ' + nameOf(folder)} className="icon plus" onClick={() => newTask(folder)}><Plus/></button>
           </div>
           {open && <div className="nested">
@@ -209,6 +211,27 @@ export function SearchDialog({ archive, folders, pine, close }: {
       {!entries.length && <p className="hint">{archive ? 'No matching archived sessions.' : 'No matching sessions or projects.'}</p>}
     </div>
     <div className="dialog-foot"><Shortcut>↑ ↓</Shortcut> Navigate <Shortcut>↵</Shortcut> {archive ? 'Restore and open' : 'Open'}</div>
+  </Dialog>
+}
+
+export function RemoveProjectDialog({ plan, remove, close }: {
+  plan: ProjectRemoval; remove: () => void; close: () => void
+}) {
+  const count = plan.ids.length
+  return <Dialog label="Remove project?" close={close}>
+    <div className="dialog-heading">Remove project?<Close onClick={close}/></div>
+    <div className="settings archive-options">
+      <strong>{nameOf(plan.root)}</strong>
+      <p className="worktree-path">{plan.root}</p>
+      {plan.blocked ? <p role="alert">{plan.blocked}</p> : <>
+        <p>Pine will remove this project from the sidebar{count > 0 && ` and archive ${count} ${count === 1 ? 'session' : 'sessions'}`}.</p>
+        <p>No files or worktrees will be deleted. {(count > 0 || plan.hasArchive) && 'Reopen the folder with ⌘O to access archived sessions.'}</p>
+      </>}
+    </div>
+    <div className="dialog-foot">
+      <button className="btn" onClick={close}>Cancel</button>
+      <button className="btn push danger" disabled={!!plan.blocked} onClick={remove}><FolderMinus/>Remove project</button>
+    </div>
   </Dialog>
 }
 
