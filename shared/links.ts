@@ -1,4 +1,4 @@
-// Only offer browser links the bridge can safely pass to macOS, never files or app schemes.
+// Web links never accept local files or app schemes.
 export function webLinkUrl(value: unknown) {
   if (typeof value !== 'string' || !/^https?:\/\/[^/]/i.test(value) || /[\\\x00-\x20\x7f]/.test(value)) return
   try {
@@ -24,4 +24,9 @@ export function fileLink(value: unknown, cwd?: string) {
     path = path.slice(prefix.length)
   }
   return { path, line }
+}
+
+// Explicit line references still belong in the source viewer.
+export function isHtmlPage({ path, line }: { path: string; line?: number }) {
+  return line === undefined && /\.html?$/i.test(path)
 }

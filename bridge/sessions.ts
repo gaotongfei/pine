@@ -5,7 +5,7 @@ import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, Ses
 import { ASK_USER, isProjectChat, pineSessionKind, type API, type Catalog, type Folder, type History, type Line, type Project, type Prompt, type Thread, type Update } from '../shared/protocol.js'
 import { accountProviders } from './accounts.js'
 import { prepareTaskWorktree, renameTaskBranch, splitTaskTitle } from './git.js'
-import { readFilePreview } from './links.js'
+import { openProjectHtml, readFilePreview, revealProjectFile } from './links.js'
 import { agentDir, chatDir, sessionsDir } from './paths.js'
 import { askUserPrompts, chatSystemPrompt, nextStepSystemPrompt, titleSystemPrompt } from './prompts.js'
 import { createQuestions } from './questions.js'
@@ -79,10 +79,22 @@ export async function list(): Promise<Thread[]> {
   })
 }
 
-export async function previewFile({ id, href }: API['previewFile'][0]) {
+function projectCwd(id: string) {
   const cwd = stored.get(id)?.cwd
-  if (!cwd) throw new Error('File previews require a project session.')
-  return readFilePreview(cwd, href)
+  if (!cwd) throw new Error('File links require a project session.')
+  return cwd
+}
+
+export async function openHtmlFile({ id, href }: API['openHtmlFile'][0]) {
+  return openProjectHtml(projectCwd(id), href)
+}
+
+export async function revealFile({ id, href }: API['revealFile'][0]) {
+  return revealProjectFile(projectCwd(id), href)
+}
+
+export async function previewFile({ id, href }: API['previewFile'][0]) {
+  return readFilePreview(projectCwd(id), href)
 }
 
 function open(id: string) {

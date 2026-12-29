@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { readFilePreview } from '../bridge-dist/bridge/links.js'
-import { fileLink, webLinkUrl } from '../bridge-dist/shared/links.js'
+import { openProjectHtml, readFilePreview, revealProjectFile } from '../bridge-dist/bridge/links.js'
+import { fileLink, isHtmlPage, webLinkUrl } from '../bridge-dist/shared/links.js'
 
 test('web links preserve queries, fragments and local development ports', () => {
   assert.equal(webLinkUrl('HTTPS://Example.org/guide?q=a%20b&lang=en#start'), 'https://example.org/guide?q=a%20b&lang=en#start')
@@ -42,6 +42,41 @@ function fixture(t) {
   return cwd
 }
 
+test('HTML mockups open from the project without loading their source into the preview', async t => {
+  const cwd = fixture(t)
+  mkdirSync(join(cwd, 'dist'))
+  const opened = []
+  const launch = async path => { opened.push(path) }
+  for (const href of ['dist/index.html', 'dist/projects.html', 'dist/My%20page.HTM']) {
+    const path = join(cwd, decodeURIComponent(href))
+    writeFileSync(path, '<script>/*' + 'x'.repeat(1024 * 1024) + '*/</script>')
+    assert.ok(isHtmlPage(fileLink(href, cwd)))
+    await openProjectHtml(cwd, href, launch)
+    assert.equal(opened.at(-1), realpathSync(path))
+  }
+  assert.equal(opened.length, 3)
+  for (const href of ['dist/index.html#L2', 'dist/projects.html:1:3', 'AGENT_PROMPT.md']) {
+    assert.equal(isHtmlPage(fileLink(href, cwd)), false)
+  }
+})
+
+test('only regular HTML pages inside the project can reach the external opener', async t => {
+  const cwd = fixture(t)
+  const outside = join(cwd, '..', 'outside.html')
+  writeFileSync(outside, '<p>outside</p>')
+  symlinkSync(outside, join(cwd, 'escape.html'))
+  writeFileSync(join(cwd, 'other.command'), 'not HTML')
+  symlinkSync('other.command', join(cwd, 'disguise.html'))
+  mkdirSync(join(cwd, 'folder.html'))
+  writeFileSync(join(cwd, 'page.html'), '<p>page</p>')
+  const launch = t.mock.fn(async () => {})
+  for (const href of [outside, '../outside.html', 'escape.html', 'other.command', 'disguise.html', 'folder.html',
+    'page.html#L1', 'missing.html', 'https://example.org/page.html', 'file://server/page.html']) {
+    await assert.rejects(openProjectHtml(cwd, href, launch), /inside this project|Could not read|regular HTML/)
+  }
+  assert.equal(launch.mock.callCount(), 0)
+})
+
 test('the preview preserves line numbers and bounds the window around the target', async t => {
   const cwd = fixture(t)
   const path = join(cwd, 'test file.ts')
@@ -56,22 +91,50 @@ test('the preview preserves line numbers and bounds the window around the target
   assert.equal((await readFilePreview(cwd, 'test%20file.ts:4000')).lines.at(-1), 'line 3000')
 })
 
-test('file previews reject symlink escapes, directories, binary data and large files', async t => {
+test('previews and Finder reject symlink escapes, directories and missing files', async t => {
   const cwd = fixture(t)
   const outside = join(cwd, '..', 'outside')
   writeFileSync(outside, 'outside the project')
   symlinkSync(outside, join(cwd, 'escape'))
   symlinkSync('..', join(cwd, 'parent'))
   mkdirSync(join(cwd, 'folder'))
-  writeFileSync(join(cwd, 'binary'), Buffer.from([0, 1, 2]))
-  writeFileSync(join(cwd, 'invalid'), Buffer.from([255]))
-  writeFileSync(join(cwd, 'large'), Buffer.alloc(1024 * 1024 + 1))
-  for (const href of [outside, 'escape', 'parent/outside', '../outside']) {
-    await assert.rejects(readFilePreview(cwd, href), /inside this project/)
+  const launch = t.mock.fn(async () => {})
+  for (const action of [readFilePreview, revealProjectFile]) {
+    for (const href of [outside, 'escape', 'parent/outside', '../outside']) {
+      await assert.rejects(action(cwd, href, launch), /inside this project/)
+    }
+    await assert.rejects(action(cwd, 'folder', launch), /regular files/)
+    await assert.rejects(action(cwd, 'missing', launch), /Could not read/)
   }
-  await assert.rejects(readFilePreview(cwd, 'folder'), /regular files/)
-  await assert.rejects(readFilePreview(cwd, 'missing'), /Could not read/)
-  await assert.rejects(readFilePreview(cwd, 'binary'), /UTF-8/)
-  await assert.rejects(readFilePreview(cwd, 'invalid'), /UTF-8/)
-  await assert.rejects(readFilePreview(cwd, 'large'), /too large/)
+  assert.equal(launch.mock.callCount(), 0)
+})
+
+test('unsupported previews return only a path and reason', async t => {
+  const cwd = fixture(t)
+  mkdirSync(join(cwd, 'my files'))
+  for (const [name, bytes, message] of [
+    ['binary', Buffer.from([0, 1, 2]), /UTF-8/],
+    ['invalid', Buffer.from([255]), /UTF-8/],
+    ['large', Buffer.alloc(1024 * 1024 + 1), /too large/],
+  ]) {
+    const path = `my files/${name}`
+    const href = `my%20files/${name}#L2`
+    writeFileSync(join(cwd, path), bytes)
+    const preview = await readFilePreview(cwd, href)
+    assert.match(preview.unavailable, message)
+    assert.deepEqual(preview, { path, unavailable: preview.unavailable })
+  }
+})
+
+test('Finder selects source, HTML and binary files without launching them', async t => {
+  const cwd = fixture(t)
+  mkdirSync(join(cwd, 'my files'))
+  for (const [name, contents] of [['source.ts', 'text'], ['index.html', '<p>page</p>'], ['binary', Buffer.from([0, 1])]]) {
+    const path = join(cwd, 'my files', name)
+    writeFileSync(path, contents)
+    const href = `my%20files/${name}` + (name === 'source.ts' ? '#L2' : '')
+    const launch = t.mock.fn(async () => {})
+    await revealProjectFile(cwd, href, launch)
+    assert.deepEqual(launch.mock.calls.map(c => c.arguments), [['-R', realpathSync(path)]])
+  }
 })
