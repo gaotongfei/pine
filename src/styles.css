@@ -108,15 +108,18 @@ kbd { margin-left: auto; display: inline-flex; gap: 2px; align-items: center; fo
   .archive-link .push { display: none }
 }
 .task-row { position: relative }
-.task-row .archive { position: absolute; right: 4px; bottom: 3px; min-width: 24px; height: 24px; opacity: 0 }
-.task-row:has(.worktree-tag) .archive { height: 20px }
-.task-row:is(:hover, :focus-within) .archive { opacity: 1 }
+.task-row .icon { position: absolute; right: 4px; bottom: 3px; min-width: 24px; height: 24px; opacity: 0 }
+.task-row .archive { right: 28px }
+.task-row:has(.worktree-tag) .icon { height: 20px }
+.task-row:is(:hover, :focus-within) .icon, .task-row .star[aria-pressed=true] { opacity: 1 }
+.task-row .star[aria-pressed=true] svg { color: #f5c45c; fill: currentColor }
+.task-row:is(:hover, :focus-within, :has(.star[aria-pressed=true])) time { margin-right: 24px }
 .task-row:has(.archive):is(:hover, :focus-within) time { visibility: hidden }
-.archive svg, .restore svg { width: 14px; height: 14px }
+.task-row .icon svg, .restore svg { width: 14px; height: 14px }
 .task > svg { width: 13px; height: 13px; color: var(--dim) }
 .task > svg.mint { color: var(--mint) }
 .task .danger { color: var(--red) }
-.task time { color: var(--dim); font-size: 11px; margin-left: auto; min-width: 16px; text-align: right }
+.task time { flex: none; color: var(--dim); font-size: 11px; margin-left: auto; min-width: 16px; text-align: right }
 .chat-tag { flex: none; font-size: 10px; line-height: 15px; padding: 0 5px; color: var(--mint); border-radius: 4px; background: #89dcb313; font-weight: 500; letter-spacing: .005em }
 .nav.task:has(.worktree-tag) { display: grid; grid-template-columns: 13px minmax(0, 1fr) auto; grid-template-rows: 16px 16px; height: 44px; align-content: center; row-gap: 2px }
 .task:has(.worktree-tag) > .truncate:not(.worktree-tag) { grid-column: 2 / -1 }

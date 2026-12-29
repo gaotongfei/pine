@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import {
-  projectRemoval, readArchive, readRemovedProjects, readWorktreeChoice, saveProjectRemoval,
-  sessionLists, sidebarHistory, updateArchive, worktreeForArchive, writeWorktreeChoice,
+  projectRemoval, readArchive, readRemovedProjects, readStarred, readWorktreeChoice, saveProjectRemoval,
+  sessionLists, sidebarHistory, toggleStar, updateArchive, worktreeForArchive, writeWorktreeChoice,
 } from '../src/sessionArchive.ts'
 
 const data = new Map()
@@ -54,6 +54,33 @@ test('new tasks appear above earlier drafts and saved sessions, newest first', (
   const fresh = { id: 'fresh', updated: 0 }
   const { sessions } = sessionLists({ old, recent, draft, fresh }, new Set())
   assert.deepEqual(sessions, [fresh, draft, recent, old])
+})
+
+test('stars persist by session ID independently of order, archiving and restoring', () => {
+  const task = { id: 'task', cwd: '/project', updated: 1 }
+  const chat = { id: 'chat', cwd: null, updated: 2 }
+  const initial = readStarred()
+  const starred = toggleStar(initial, task.id)
+  assert.equal(initial.size, 0)
+  assert.deepEqual(readStarred(), new Set(['task']))
+  assert.deepEqual(sessionLists({ task, chat }, readArchive()).sessions, [chat, task])
+
+  toggleStar(starred, chat.id)
+  updateArchive(readArchive(), task.id, true)
+  updateArchive(readArchive(), task.id, false)
+  assert.deepEqual(readStarred(), new Set(['task', 'chat']))
+  toggleStar(readStarred(), task.id)
+  assert.deepEqual(readStarred(), new Set(['chat']))
+  toggleStar(readStarred(), chat.id)
+  assert.equal(data.size, 0)
+})
+
+test('a failed star toggle keeps the previous stars', t => {
+  const starred = toggleStar(readStarred(), 'task')
+  t.mock.method(localStorage, 'removeItem', () => { throw new Error('Storage unavailable') })
+  assert.throws(() => toggleStar(starred, 'task'), /Storage unavailable/)
+  assert.deepEqual(starred, new Set(['task']))
+  assert.deepEqual(readStarred(), starred)
 })
 
 test('archive follows session IDs across refresh and restart, without changing history or sibling tasks', () => {
