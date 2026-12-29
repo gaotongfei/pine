@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Archive, ArchiveRestore, Bell, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
+  Archive, ArchiveRestore, Bell, Briefcase, Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Folder, FolderOpen, FolderPlus,
   GitFork, LoaderCircle, MessageCircle, MessageCircleQuestionMark, PanelLeft, Plus, RefreshCw, Search, Settings2, SquarePen, Trash2,
 } from 'lucide-react'
+import { isProjectChat } from '../shared/protocol'
 import { Accounts, ConnectAccount } from './Accounts'
 import { allowNotifications } from './bridge'
 import { Close, Dialog, PineMark, Shortcut } from './common'
@@ -34,7 +35,8 @@ function TaskIcon({ t }: { t: Task }) {
   if (t.running) return <LoaderCircle className="spin mint"/>
   if (t.error) return <CircleAlert className="danger"/>
   if (t.unread) return <span className="unread"/>
-  return <MessageCircle/>
+  if (t.cwd && !isProjectChat(t.id)) return <Briefcase aria-label="Work"/>
+  return <MessageCircle aria-label="Chat"/>
 }
 
 export type DialogName = 'settings' | 'search' | 'running' | 'archive'
