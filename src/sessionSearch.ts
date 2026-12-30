@@ -54,6 +54,22 @@ export function highlightCurrent(match: StaticRangeInit) {
   }
   // Native selection steals keystrokes from the field on older WebKit.
   const parent = range.startContainer.parentElement!.closest('pre, table, .transcript')!
+  let clear = drawMarkers(parent, range)
+  const observer = new ResizeObserver(() => {
+    clear()
+    clear = drawMarkers(parent, range)
+  })
+  observer.observe(parent)
+  // Content above the match can grow without resizing the scroll panel.
+  const conversation = parent.querySelector('.conversation')
+  if (conversation) observer.observe(conversation)
+  return () => {
+    observer.disconnect()
+    clear()
+  }
+}
+
+function drawMarkers(parent: Element, range: Range) {
   const bounds = parent.getBoundingClientRect()
   const markers = Array.from(range.getClientRects(), rect => {
     const marker = document.createElement('span')
