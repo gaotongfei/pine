@@ -11,7 +11,7 @@ function readWidth(key: string) {
 export function ResizablePanel({ panel, children }: { panel: Panel; children: ReactNode }) {
   const sidebar = panel === 'sidebar'
   const direction = sidebar ? 1 : -1
-  const label = sidebar ? 'Session list' : 'Files and Git panel'
+  const label = sidebar ? 'Session list' : panel === 'side-chat' ? 'Side chat' : 'Files and Git panel'
   const key = `pine.${panel}.width`
   const ref = useRef<HTMLElement>(null)
   const [preferred, setPreferred] = useState(() => readWidth(key))

@@ -2,17 +2,18 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { fork } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
-import { ASK_USER, isProjectChat, pineSessionKind, type API, type Catalog, type Folder, type History, type Line, type Project, type Prompt, type Thread, type Update } from '../shared/protocol.js'
+import { ASK_USER, isProjectChat, isSideChat, pineSessionKind, type API, type Catalog, type Folder, type History, type Line, type Project, type Prompt, type Thread, type Update } from '../shared/protocol.js'
 import { accountProviders } from './accounts.js'
 import { commitChanges, commitPreview, commitSnapshot } from './commits.js'
 import { prepareTaskWorktree, renameTaskBranch, splitTaskTitle } from './git.js'
 import { openProjectHtml, openWebLink, readFilePreview, revealProjectFile } from './links.js'
 import { agentDir, chatDir, sessionsDir } from './paths.js'
-import { askUserPrompts, chatSystemPrompt, commitSystemPrompt, nextStepSystemPrompt, pullRequestSystemPrompt, titleSystemPrompt } from './prompts.js'
+import { askUserPrompts, chatSystemPrompt, commitSystemPrompt, nextStepSystemPrompt, pullRequestSystemPrompt, sideChatContext, titleSystemPrompt } from './prompts.js'
 import { publishPullRequest, pullRequest, pullRequestChanges } from './pullRequests.js'
 import { createQuestions } from './questions.js'
 import { pushTarget, pushToRemote } from './remotes.js'
 import { ai, pi, sdkArgs } from './sdk.js'
+import { sideAnchor, sideChatType } from './sideChat.js'
 import { webTools } from './web.js'
 
 // Pine owns the agent profile. ModelRuntime still uses Pi's models and credentials.
@@ -218,17 +219,55 @@ function validateNewId(id: string, folder: Folder) {
   }
 }
 
-function managerFor(id: string, folder: Folder) {
+function sideChatSeed(folder: Folder, side: Prompt['side']) {
+  const anchor = sideAnchor(side)
+  if (!anchor || typeof side?.prefix !== 'string' || side.prefix.length !== anchor.start ||
+      stored.get(anchor.parentId)?.cwd !== folder) throw new Error('Invalid side chat selection or folder.')
+
+  // Snapshot only the conversation, never a coding agent's system prompt, tools or later turns.
+  const live = runs.get(anchor.parentId)?.manager
+  const parent = live ?? open(anchor.parentId)
+  const conversation: { role: string; text: string }[] = []
+  let message = 0
+  let sourceRole: string | undefined
+  previous: for (const entry of parent.getBranch()) {
+    if (entry.type !== 'message') continue
+    for (const line of toLines(entry.message)) {
+      if (line.role === 'user' || line.role === 'assistant') {
+        if (message === anchor.message) {
+          sourceRole = line.role
+          break previous
+        }
+        conversation.push({ role: line.role, text: line.text })
+        message++
+      } else if (line.role === 'tool' && line.clarification) {
+        const { question, answer } = line.clarification
+        conversation.push({ role: 'assistant', text: question })
+        if (answer !== null) conversation.push({ role: 'user', text: answer })
+      }
+    }
+  }
+  // A live assistant reply isn't in the saved branch until Pi finishes the message.
+  if (!sourceRole && live) sourceRole = 'assistant'
+  if (message !== anchor.message || sourceRole !== anchor.role) {
+    throw new Error('The original conversation has changed. Select the text again.')
+  }
+  conversation.push({ role: anchor.role, text: side.prefix + anchor.text })
+  return { customType: sideChatType, content: sideChatContext(conversation, anchor.text), display: false, details: anchor }
+}
+
+function managerFor(id: string, folder: Folder, side?: Prompt['side']) {
   const storedSession = stored.get(id)
   if (storedSession) {
     if (storedSession.cwd !== folder) throw new Error('Cannot change an existing session’s folder.')
     if (existsSync(storedSession.path)) return { manager: open(id), created: false }
   }
-  validateNewId(id, folder)
+  const seed = isSideChat(id) ? sideChatSeed(folder, side) : undefined
+  if (!seed) validateNewId(id, folder)
   const manager = pi.SessionManager.create(folder ?? chatDir, sessionDir(), { id })
   mkdirSync(manager.getSessionDir(), { recursive: true, mode: 0o700 })
   stored.set(id, { cwd: folder, path: manager.getSessionFile()! })
-  return { manager, created: true }
+  return { manager, created: true, seed }
 }
 
 function selectedModel(runtime: ModelRuntime, key: string) {
@@ -406,7 +445,9 @@ export async function shutdown() {
 export async function prompt(input: Prompt, emit: (update: Update) => void) {
   const { id } = input
   const active = runs.get(id)
-  const projectChat = isProjectChat(id)
+  const side = isSideChat(id)
+  if (input.side && !side) throw new Error('Invalid side chat ID.')
+  const projectChat = isProjectChat(id) || (side && input.cwd !== null)
   if (input.newWorktree) {
     if (!input.cwd || projectChat || active || stored.has(id)) throw new Error('Only a new project task can create a worktree.')
     validateNewId(id, input.cwd)
@@ -457,7 +498,7 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
       timer ??= setTimeout(flush, 32)
     } else if (e.type === 'message_end') {
       flush()
-      if (created && !naming && !run.stopped && run.session?.model && !run.session.sessionName && e.message.role === 'user') {
+      if (created && !side && !naming && !run.stopped && run.session?.model && !run.session.sessionName && e.message.role === 'user') {
         titleRequest ??= suggestTitle(run.session.modelRuntime, run.session.model, input, titleSignal)
         naming = nameSession(titleRequest, input, titleSignal, emit, pendingRename).catch(() => {})
       }
@@ -549,7 +590,7 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
     const cwd = run.cwd ?? chatDir
     if (standalone) mkdirSync(chatDir, { recursive: true, mode: 0o700 })
     if (!cwd || !statSync(cwd).isDirectory()) throw new Error('The project folder is missing.')
-    const info = managerFor(id, run.cwd)
+    const info = managerFor(id, run.cwd, input.side)
     run.manager = info.manager
     created = info.created
     const { session } = await pi.createAgentSession({
@@ -565,6 +606,8 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
       throw new Error('Could not restrict tools for this conversation.')
     }
     if (!tools) await session.bindExtensions({})
+    // Let Pi record the new session's model and effort before adding hidden context.
+    if (info.seed) await session.sendCustomMessage(info.seed)
     if (run.stopped) return
     session.subscribe(onEvent)
     await submit(input)

@@ -65,10 +65,10 @@ kbd { margin-left: auto; display: inline-flex; gap: 2px; align-items: center; fo
 
 /* Native window chrome */
 .shell { display: flex; width: 100vw; height: 100vh; background: var(--bg) }
-.sidebar, .git-panel { position: relative; flex: none; min-width: 0; display: flex; flex-direction: column }
+.sidebar, .git-panel, .side-chat { position: relative; flex: none; min-width: 0; display: flex; flex-direction: column }
 .panel-divider { position: absolute; inset-block: 0; width: 9px; z-index: 4; cursor: col-resize; touch-action: none; outline: none }
 .sidebar .panel-divider { right: -5px }
-.git-panel .panel-divider { left: -5px }
+.work-area .panel-divider { left: -5px }
 .panel-divider::before { content: ''; position: absolute; inset: 0 3px }
 .panel-divider:is(:hover, :focus-visible, :active)::before { background: var(--mint) }
 .sidebar { background: var(--side); border-right: 1px solid var(--edge); color: #bec1c8 }
@@ -228,13 +228,13 @@ h1 { font-size: clamp(22px, 4.3cqw, 28px); line-height: 1.24; font-weight: 540; 
 .session-find small { white-space: nowrap; margin: 0 5px; font-variant-numeric: tabular-nums; color: var(--sub) }
 .session-find button:disabled { opacity: .4 }
 .session-find + .transcript .conversation { padding-top: 48px }
-.chat:has(.session-find:focus-within) + .git-panel.overlay { visibility: hidden }
+.chat:has(.session-find:focus-within) + .overlay { visibility: hidden }
 ::highlight(session-match) { background-color: #f5c45c50 }
 ::highlight(session-current) { background-color: #f5c45c; color: #241b0a }
 .transcript:has(> .find-marker), .markdown :is(pre, table):has(> .find-marker) { position: relative }
 .find-marker { position: absolute; pointer-events: none; background: #f5c45c70 }
 .transcript { flex: 1; min-height: 0; overflow-y: auto; -webkit-user-select: text; user-select: text }
-.conversation { width: min(746px, 100% - 56px); margin: 0 auto; padding: 15px 0 12px; color: #e3e4e7; font-size: 14px; line-height: 1.68; letter-spacing: -.009em; overflow-wrap: anywhere }
+.conversation { position: relative; width: min(746px, 100% - 56px); margin: 0 auto; padding: 15px 0 12px; color: #e3e4e7; font-size: 14px; line-height: 1.68; letter-spacing: -.009em; overflow-wrap: anywhere }
 .user-message { margin: 24px 0 20px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; white-space: pre-wrap }
 .user-message > div { max-width: 85%; padding: 9px 15px; background: #292b2f; border-radius: 15px 15px 4px 15px }
 .user-message img { display: block; max-width: min(290px, 100%); max-height: 210px; margin: 4px 0; border-radius: 8px }
@@ -358,9 +358,27 @@ p[role=status] { overflow-wrap: anywhere; max-height: 80px; overflow: auto; user
 .toggle svg { width: 12px; stroke-width: 2.7 }
 [aria-checked=true] .toggle { background: var(--mint); color: #142920 }
 
-/* Project tools */
-.git-panel { background: #141517; border-left: 1px solid var(--edge) }
-.git-panel.overlay { position: absolute; right: 0; top: 0; bottom: 0; z-index: 5; box-shadow: -8px 0 20px #0003 }
+/* Side chats */
+.passage-menu { position: fixed; z-index: 6; width: 183px; bottom: auto; border-radius: 9px }
+.passage-menu .option:last-child svg { color: var(--mint) }
+::highlight(side-saved) { background-color: #8be6ba26; text-decoration: underline #8be6ba80 }
+::highlight(side-current) { background-color: #8be6ba42; text-decoration: underline var(--mint) }
+.side-marks { position: absolute; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none }
+.side-mark { position: absolute; right: -24px; width: 21px; height: 21px; pointer-events: auto; color: var(--mint); background: #263731 }
+.side-mark svg { width: 13px; height: 13px; stroke-width: 2 }
+.side-mark:is([aria-pressed=true], .unread-reply), .side-mark:not(:disabled):hover { background: var(--mint); color: #10281f }
+.side-chat .panel-header { gap: 8px }
+.side-quote { flex: none; margin: 16px 16px 0; padding: 8px 12px; border-left: 2px solid var(--mint); background: #90e1bb0a; border-radius: 0 7px 7px 0; color: #c1cdc8; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 17vh; overflow-y: auto; user-select: text; -webkit-user-select: text }
+.side-chat .conversation, .side-chat .composer-wrap { width: calc(100% - 32px) }
+.side-chat .conversation { padding-top: 0; font-size: 13.5px }
+.side-chat .answer { gap: 9px }
+.side-chat .composer textarea { font-size: 13.5px }
+.side-chat .question { max-height: 48vh }
+.side-chat .tool { margin-left: 20px }
+
+/* Right panels and project tools */
+.git-panel, .side-chat { background: #141517; border-left: 1px solid var(--edge) }
+.work-area .overlay { position: absolute; right: 0; top: 0; bottom: 0; z-index: 5; box-shadow: -8px 0 20px #0003 }
 .panel-header { display: flex; flex-shrink: 0; align-items: center; gap: 5px; height: 42px; padding: 0 9px 0 16px; font-size: 12px; border-bottom: 1px solid var(--edge) }
 .panel-header svg { width: 15px; height: 15px }
 .file-tabs { display: flex; gap: 2px; background: var(--side); padding: 2px; border-radius: 8px; margin-left: -6px }
@@ -406,7 +424,10 @@ p[role=status] { overflow-wrap: anywhere; max-height: 80px; overflow: auto; user
   .crumbs > span.truncate { max-width: min(110px, 25cqw) }
   .crumbs .worktree-tag { display: none }
   .compose-bar:has(.stop) .pick:disabled { padding: 0 4px; gap: 4px }
-  .compose-bar:has(.stop) .pick:disabled .lucide-chevron-down { display: none }
+  .compose-bar:has(.stop) .pick:disabled .lucide-chevron-down, .compose-bar:has(.stop) .pick:disabled .capitalize, .compose-bar kbd { display: none }
+  .compose-bar .compact-menu { left: auto; right: 0 }
+  .compose-bar .row { gap: 4px }
+  .compose-bar .pick { padding-inline: 5px }
 }
 @media (max-height: 720px) {
   .chat.empty { padding-bottom: 3vh }

@@ -6,6 +6,7 @@ export type Folder = string | null
 export const pineSessionKind = (id: string) => /^pine-(chat|ask|task)-[\da-f-]{36}$/.exec(id)?.[1]
 // Keep the original Ask prefix so saved project chats stay read-only across reloads.
 export const isProjectChat = (id: string) => pineSessionKind(id) === 'ask'
+export const isSideChat = (id: string) => /^pine-side-[\da-f-]{36}$/.test(id)
 
 export interface FileRequest { id: string; href: string }
 
@@ -17,11 +18,20 @@ export type FilePreview = { path: string; unavailable: string } | {
   lines: string[]
 }
 
+export interface SideAnchor {
+  parentId: string
+  message: number // Ordinal among user and assistant messages, independent of tool groups and status notes.
+  role: 'user' | 'assistant'
+  start: number // UTF-16 offset in the rendered message, not the Markdown source.
+  text: string
+}
+
 export interface Thread {
   id: string
   cwd: Folder
   title: string
   updated: number
+  side?: SideAnchor
 }
 
 export interface Model {
@@ -100,6 +110,7 @@ export interface Prompt {
   id: string
   cwd: Folder
   mode?: SendMode
+  side?: SideAnchor & { prefix: string } // Rendered text before the selection, even if the reply is still streaming.
   newWorktree?: boolean // First send only; cwd is the source until the worktree update.
   text: string
   model: string

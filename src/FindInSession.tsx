@@ -16,9 +16,12 @@ export function FindInSession({ task, transcript, input, close }: {
 
   useLayoutEffect(() => {
     const previous = document.activeElement
-    input.current?.focus()
-    const chat = input.current?.closest('.chat')
+    const field = input.current
+    field?.focus()
+    const chat = field?.closest('.chat')
     return () => {
+      // Search focus hides overlay panels. Reveal them before restoring focus to a side chat.
+      field?.blur()
       const target = previous instanceof HTMLElement && previous.isConnected ? previous : chat?.querySelector('textarea')
       target?.focus({ preventScroll: true })
     }

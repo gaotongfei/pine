@@ -7,7 +7,9 @@ const removedKey = 'pine.removedProjects'
 const worktreeKey = 'pine.worktreeOnArchive'
 const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
 
-export const canArchive = (task: Task) => task.updated !== 0 && !task.running && !task.question && !task.draft && !task.files?.length
+const busy = (t: Task) => !!(t.running || t.question || t.sideChats?.some(s => s.running || s.question))
+const unsent = (t: Task) => !!(t.draft || t.files?.length || t.sideChats?.some(s => s.draft || s.files?.length))
+export const canArchive = (task: Task) => task.updated !== 0 && !busy(task) && !unsent(task)
 
 export type WorktreeChoice = 'ask' | 'keep' | 'delete'
 export type ArchiveWorktree = { root: string; path: string; branch: string }
@@ -99,8 +101,8 @@ export async function archiveSession(pine: Pick<Pine, 'setArchived' | 'archiveTr
 export function projectRemoval(root: string, pinned: string[], history: ReturnType<typeof sessionLists>, projectOf: (cwd: string) => string) {
   const inProject = (t: Task) => t.cwd !== null && projectOf(t.cwd) === root
   const members = history.sessions.filter(inProject)
-  const blocked = members.some(t => t.running || t.question) ? 'Finish or stop the running tasks in this project first.'
-    : members.some(t => t.draft || t.files?.length) ? 'Send or clear unsent messages and attachments in this project first.' : ''
+  const blocked = members.some(busy) ? 'Finish or stop the running tasks in this project first.'
+    : members.some(unsent) ? 'Send or clear unsent messages and attachments in this project first.' : ''
   return {
     root, blocked, hasArchive: history.archived.some(inProject),
     pinned: pinned.filter(path => projectOf(path) !== root),

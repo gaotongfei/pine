@@ -28,11 +28,15 @@ export function WorktreeTag({ tree }: { tree: ReturnType<Pine['worktreeOf']> }) 
   return tree ? <span className="worktree-tag truncate" title={`${tree.label}\n${tree.path}`}>{tree.label}</span> : null
 }
 
+const waiting = (t: Task) => t.question || t.sideChats?.some(s => s.question)
+const isRunning = (t: Task) => t.running || t.sideChats?.some(s => s.running)
+const unread = (t: Task) => t.unread || t.sideChats?.some(s => s.unread)
+
 function TaskIcon({ t }: { t: Task }) {
-  if (t.question) return <MessageCircleQuestionMark className="mint" aria-label="Waiting for your answer"/>
-  if (t.running) return <LoaderCircle className="spin mint"/>
+  if (waiting(t)) return <MessageCircleQuestionMark className="mint" aria-label="Waiting for your answer"/>
+  if (isRunning(t)) return <LoaderCircle className="spin mint"/>
   if (t.error) return <CircleAlert className="danger"/>
-  if (t.unread) return <span className="unread"/>
+  if (unread(t)) return <span className="unread"/>
   if (t.cwd && !isProjectChat(t.id)) return <Briefcase aria-label="Work"/>
   return <MessageCircle aria-label="Chat"/>
 }
@@ -88,7 +92,7 @@ export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, a
     </button>
   }
   const chats = sessions.filter(t => t.cwd === null && (!isDraft(t) || t.draft || t.files?.length))
-  const visible = all ? folders : folders.filter((f, i) => i < 7 || activeFolder === f || sessions.some(t => folderOf(t) === f && t.running))
+  const visible = all ? folders : folders.filter((f, i) => i < 7 || activeFolder === f || sessions.some(t => folderOf(t) === f && isRunning(t)))
   return <ResizablePanel panel="sidebar">
     <div className="sidebar-top" data-tauri-drag-region>
       <button className="icon" title="Hide sidebar (⌘B)" onClick={collapse}><PanelLeft/></button>
@@ -108,7 +112,7 @@ export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, a
       {visible.map((folder, i) => {
         const children = sessions.filter(t => folderOf(t) === folder)
         const empty = !children.length && !archives.has(folder)
-        const running = children.find(t => t.question) ?? children.find(t => t.running)
+        const running = children.find(waiting) ?? children.find(isRunning)
         const open = expanded[folder] ?? (i === 0 && !task.cwd)
         return <div key={folder} className="folder-group">
           <div className="folder-line">
@@ -118,7 +122,7 @@ export function Sidebar({ pine, folders, archives, pick, collapse, showDialog, a
             }}>
               {open ? <ChevronDown/> : <ChevronRight/>}
               {open ? <FolderOpen/> : <Folder/>}<span className="truncate">{nameOf(folder)}</span>
-              {!open && (running ? <TaskIcon t={running}/> : children.some(t => t.unread) && <span className="unread"/>)}
+              {!open && (running ? <TaskIcon t={running}/> : children.some(unread) && <span className="unread"/>)}
             </button>
             <button className="icon remove-project" title="Remove project from Pine" aria-label={'Remove project: ' + folder}
               aria-haspopup="dialog" onClick={() => showDialog({ remove: folder })}><FolderMinus/></button>
@@ -159,7 +163,7 @@ export function SearchDialog({ archive, folders, pine, close }: {
   const q = query.trim().toLowerCase()
   const sessions = (archive ? archive.sessions : pine.sessions).filter(t => {
     if (archive) return !q || [t.title, pine.worktreeOf(t)?.label].join(' ').toLowerCase().includes(q)
-    if (q === 'is:running') return !!t.running
+    if (q === 'is:running') return !!isRunning(t)
     return (!isDraft(t) || t.draft) && [t.title, t.draft, t.cwd, t.cwd && pine.projectOf(t.cwd)].join(' ').toLowerCase().includes(q)
   })
   const projects = archive ? [] : folders.filter(f => f.toLowerCase().includes(q))
@@ -278,7 +282,7 @@ function PiRuntime({ pine }: { pine: Pine }) {
   const r = pine.runtime
   const { status, changing, latest } = r
   const source = status?.source && { existing: 'Existing CLI', managed: 'Pine-managed', development: 'Development' }[status.source]
-  const running = pine.sessions.some(t => t.running)
+  const running = pine.running.length > 0
   const busy = !!changing || running || pine.loading || r.refreshing || !!r.login
   const connected = !!status?.version && !r.fatal
   const install = !connected || status.source !== 'managed' || latest?.newer

@@ -209,6 +209,80 @@ test('standalone chats stream, accept attachments, and never receive local tools
   await assert.rejects(prompt({ ...message, cwd: project }, () => {}), /folder/)
 })
 
+function sideChat(parent, text, selection = {}) {
+  return { ...input(parent.cwd, text), id: 'pine-side-' + randomUUID(), side: {
+    parentId: parent.id, message: 1, role: 'assistant', start: 6, prefix: 'Hello ', text: 'there', ...selection,
+  } }
+}
+
+test('side chats snapshot through the selection, keep their own history and reopen without later turns', async () => {
+  const parent = input(null, 'earlier question')
+  await prompt(parent, () => {})
+  await prompt({ ...parent, text: 'later question' }, () => {})
+  const original = history(parent.id)
+  const child = sideChat(parent, 'explain that')
+  await assert.rejects(prompt({ ...child, side: { ...child.side, message: 4 } }, () => {}), /conversation has changed/)
+  await assert.rejects(prompt({ ...child, side: { ...child.side, start: 0 } }, () => {}), /side chat selection/)
+  const events = []
+  await prompt(child, event => events.push(event))
+  assert.deepEqual(activeTools(), ['ask_user', ...web])
+  const messages = JSON.stringify(requests.at(-1).messages)
+  assert.match(messages, /earlier question.*Hello there.*selectedText.*there.*explain that/)
+  assert.doesNotMatch(messages, /later question|Hello there!|context-marker/)
+  assert.ok(events.some(e => e.id === child.id && e.type === 'delta'))
+  const { prefix, ...anchor } = child.side
+  const saved = (await list()).find(t => t.id === child.id)
+  assert.deepEqual(saved.side, anchor)
+  assert.equal(saved.cwd, null)
+  const savedChat = history(child.id)
+  assert.deepEqual(savedChat.lines.map(l => l.text), ['explain that', 'Hello there!'])
+  assert.equal(savedChat.model, child.model)
+  assert.equal(savedChat.level, child.level)
+  await prompt({ ...child, side: undefined, text: 'one more question' }, () => {})
+  assert.deepEqual(activeTools(), ['ask_user', ...web])
+  const followUp = JSON.stringify(requests.at(-1).messages)
+  assert.match(followUp, /earlier question.*explain that.*one more question/)
+  assert.equal(followUp.match(/selectedText/g).length, 1)
+  assert.doesNotMatch(followUp, /later question/)
+  assert.deepEqual(history(parent.id).lines, original.lines)
+  await assert.rejects(prompt({ ...child, cwd: project }, () => {}), /folder/)
+})
+
+test('a side question can run during a stream without stopping or waiting for its parent', { timeout: 12000 }, async t => {
+  const parent = input(null, 'wait for stop')
+  const ready = Promise.withResolvers()
+  const waiting = prompt(parent, e => { if (e.type === 'delta') ready.resolve() })
+  t.after(() => stop(parent.id))
+  await ready.promise
+  const child = sideChat(parent, 'what does that mean?', { text: 'Hello', prefix: '', start: 0 })
+  await prompt(child, () => {})
+  assert.match(JSON.stringify(requests.at(-1).messages), /wait for stop.*Hello.*what does that mean/)
+  await stop(parent.id)
+  assert.equal((await waiting).stopped, true)
+  assert.equal(history(child.id).lines.at(-1).text, 'Hello there!')
+})
+
+test('side chats from coding tasks and project chats stay read-only, including on resume', async () => {
+  for (const kind of ['task', 'ask']) {
+    const parent = { ...input(project, 'project question'), id: `pine-${kind}-${randomUUID()}` }
+    await prompt(parent, () => {})
+    const child = sideChat(parent, 'please read', { message: 0, role: 'user', start: 0, prefix: '', text: 'project' })
+    await assert.rejects(prompt({ ...child, newWorktree: true }, () => {}), /new project task/)
+    await assert.rejects(prompt({ ...child, cwd: null }, () => {}), /folder/)
+    await assert.rejects(prompt({ ...child, id: input(project, '').id }, () => {}), /side chat ID/)
+    await assert.rejects(prompt({ ...child, side: undefined }, () => {}), /side chat selection/)
+    await prompt(child, () => {})
+    assert.deepEqual(activeTools(), ['ask_user', 'find', 'grep', 'ls', 'read', ...web])
+    const transcript = JSON.stringify(requests.at(-1).messages)
+    assert.match(transcript, /project-file-marker/)
+    assert.doesNotMatch(transcript, /context-marker|project question|Hello there!/)
+    assert.equal((await list()).find(t => t.id === child.id).cwd, project)
+    await prompt({ ...child, side: undefined, text: 'write: forbidden' }, () => {})
+    assert.deepEqual(activeTools(), ['ask_user', 'find', 'grep', 'ls', 'read', ...web])
+    assert.equal(readFileSync(join(project, 'answer.txt'), 'utf8'), 'project-file-marker')
+  }
+})
+
 test('standalone and project chats search and read public pages without sending the session to Exa', async t => {
   const original = globalThis.fetch
   const calls = []

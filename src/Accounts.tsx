@@ -9,7 +9,7 @@ export function Accounts({ pine, connect }: { pine: Pine; connect: () => void })
   const { runtime, catalog } = pine
   const [removing, setRemoving] = useState<AccountProvider>()
   const [error, setError] = useState('')
-  const running = pine.sessions.some(t => t.running)
+  const running = pine.running.length > 0
   const busy = running || !!runtime.changing || !!runtime.login
   if (!catalog || runtime.fatal) return null
 

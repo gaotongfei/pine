@@ -1,4 +1,5 @@
-import { pineSessionKind, type Thread } from '../shared/protocol.js'
+import { isSideChat, pineSessionKind, type SideAnchor, type Thread } from '../shared/protocol.js'
+import { sideAnchor, sideChatType } from './sideChat.js'
 import { pi } from './sdk.js'
 
 const sessionDir = process.env.PINE_INDEX_SESSION_DIR
@@ -8,10 +9,18 @@ if (!sessionDir) throw new Error('Missing Pine session directory.')
 const sessions = await pi.SessionManager.listAll(sessionDir)
 const index = new Map<string, Thread & { path: string }>()
 for (const s of sessions) {
-  const kind = pineSessionKind(s.id)
+  let side: SideAnchor | undefined
+  if (isSideChat(s.id)) {
+    try {
+      const entry = pi.SessionManager.open(s.path).getEntries().find(e => e.type === 'custom_message' && e.customType === sideChatType)
+      if (entry?.type === 'custom_message') side = sideAnchor(entry.details)
+    } catch { /* A missing or unreadable child must not break the rest of history. */ }
+    if (!side) continue
+  }
+  const kind = pineSessionKind(side?.parentId ?? s.id)
   if (!kind) continue
   index.set(s.id, {
-    id: s.id, path: s.path,
+    id: s.id, path: s.path, side,
     cwd: kind === 'chat' ? null : s.cwd,
     title: (s.name || s.firstMessage || 'Untitled').replace(/\s+/g, ' ').trim().slice(0, 100),
     updated: s.modified.getTime(),
