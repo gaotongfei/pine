@@ -356,8 +356,8 @@ export function Settings({ pine, close }: { pine: Pine; close: () => void }) {
       {error && <p className="error">{error}</p>}
       <div className="overline">Keyboard shortcuts</div>
       {Object.entries({
-        'New chat': '⌘ N', 'Open project': '⌘ O', 'Search': '⌘ K', 'Toggle sidebar': '⌘ B',
-        'Review changes': '⌘ ⇧ D', 'Interrupt agent': 'esc', 'New line': '⇧ ↵',
+        'New chat': '⌘ N', 'Open project': '⌘ O', 'Search': '⌘ K', 'Find in session': '⌘ F',
+        'Toggle sidebar': '⌘ B', 'Review changes': '⌘ ⇧ D', 'Interrupt agent': 'esc', 'New line': '⇧ ↵',
       }).map(([name, keys]) => <div key={name} className="row">{name}<Shortcut>{keys}</Shortcut></div>)}
     </div>
   </Dialog>
