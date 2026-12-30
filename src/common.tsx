@@ -23,7 +23,7 @@ export function Dialog({ label, close, children }: { label: string; close: () =>
     dialog.showModal()
     return () => dialog.close()
   }, [])
-  return <dialog ref={ref} aria-label={label} onCancel={close} onMouseDown={e => {
+  return <dialog ref={ref} aria-label={label} onCancel={e => { e.preventDefault(); close() }} onMouseDown={e => {
     if (e.target === e.currentTarget) close()
   }}><div className="dialog-body">{children}</div></dialog>
 }

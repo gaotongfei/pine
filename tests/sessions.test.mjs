@@ -93,6 +93,13 @@ const server = createServer(async (req, res) => {
     }
     send({ role: 'assistant', content: '  “Show   me an example”\nAnother idea' })
     send({}, 'stop')
+  } else if (/Conventional Commits subject/.test(body.messages[0].content)) {
+    send({ role: 'assistant', content: 'fix: correct saved answer\nExtra explanation' })
+    send({}, 'stop')
+  } else if (/Draft a GitHub pull request/.test(body.messages[0].content)) {
+    const draft = { title: 'Improve formatting', description: '## Summary\n\nUse the new format.' }
+    send({ role: 'assistant', content: JSON.stringify(draft) })
+    send({}, 'stop')
   } else if (last.role === 'user' && text?.startsWith('clarify')) {
     const questions = [{ question: 'Which format?', options: ['CSV', 'JSON'] }]
     if (text === 'clarify twice') questions.push({ question: 'Which fields?' })
@@ -136,8 +143,10 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 }))
 
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
-const { prompt, answer, history, list, stop, catalog, runningFolders, previewFile, openHtmlFile, revealFile, shutdown } =
-  await import('../bridge-dist/bridge/sessions.js')
+const {
+  prompt, answer, history, list, stop, catalog, runningFolders, previewFile, openHtmlFile, revealFile, shutdown,
+  lookupPullRequest, generatePullRequest, createPullRequest, previewCommit, generateCommitMessage, quickCommit, pushStatus, pushBranch,
+} = await import('../bridge-dist/bridge/sessions.js')
 const { prepareTaskWorktree, projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
   const id = (cwd ? 'pine-task-' : 'pine-chat-') + randomUUID()
@@ -420,6 +429,102 @@ function gitProject() {
   writeFileSync(join(folder, 'answer.txt'), 'local changes')
   return { cwd, folder }
 }
+
+test('Commit drafts from staged content only and commits the edited subject without touching unstaged work', async () => {
+  const { cwd, folder } = gitProject()
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+  git('config', 'user.name', 'Pine')
+  git('config', 'user.email', 'pine@example.invalid')
+  git('config', 'commit.gpgSign', 'false')
+  const file = join(folder, 'answer.txt')
+  writeFileSync(file, 'staged answer')
+  git('add', '.')
+  writeFileSync(file, 'unstaged answer')
+  writeFileSync(join(cwd, 'private.txt'), 'private content')
+  const message = input(folder, 'conversation only')
+  await prompt(message, () => {})
+  const { id, model } = message
+  const before = history(id)
+  const { target, files } = await previewCommit({ id })
+  assert.equal(target.staged, true)
+  assert.deepEqual(files, [{ path: 'app src/answer.txt', status: 'M' }])
+  const draft = await generateCommitMessage({ id, target, model })
+  assert.equal(draft, 'fix: correct saved answer')
+  const sent = requests.at(-1)
+  assert.equal(sent.model, 'tiny')
+  assert.equal(sent.tools?.length ?? 0, 0)
+  assert.match(sent.messages.at(-1).content, /staged answer/)
+  assert.doesNotMatch(JSON.stringify(sent.messages), /unstaged|private|conversation only|context-marker/)
+  const chat = { ...input(folder, 'read only'), id: 'pine-ask-' + randomUUID() }
+  await prompt(chat, () => {})
+  for (const id of [chat.id, input(folder, 'unstarted').id]) {
+    await assert.rejects(pushStatus({ id, branch: 'feature' }), /coding task/)
+    await assert.rejects(pushBranch({ id, target: {} }), /coding task/)
+    await assert.rejects(previewCommit({ id }), /coding task/)
+    await assert.rejects(generateCommitMessage({ id, target, model }), /coding task/)
+    await assert.rejects(quickCommit({ id, target, message: draft }), /coding task/)
+  }
+  await quickCommit({ id, target, message: 'fix: use the reviewed answer' })
+  assert.equal(git('log', '-1', '--format=%s'), 'fix: use the reviewed answer')
+  assert.equal(git('show', 'HEAD:app src/answer.txt'), 'staged answer')
+  assert.equal(readFileSync(file, 'utf8'), 'unstaged answer')
+  assert.match(git('status', '--porcelain'), /\?\? private.txt/)
+  assert.equal(git('diff', '--cached'), '')
+  assert.deepEqual(history(id), before)
+})
+
+test('a PR draft uses the coding task, its selected model and committed changes without running tools or appending history', async t => {
+  const { cwd, folder } = gitProject()
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim()
+  const baseOid = git('rev-parse', 'HEAD')
+  git('switch', '-qc', 'feature')
+  writeFileSync(join(cwd, 'format.txt'), 'committed format')
+  git('add', 'format.txt')
+  git('-c', 'user.name=Pine', '-c', 'user.email=pine@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'Change the output format')
+  const head = git('rev-parse', 'HEAD')
+  writeFileSync(join(cwd, 'format.txt'), 'not published')
+  git('add', 'format.txt')
+  const repository = {
+    url: 'https://github.com/example/pine', defaultBranchRef: { name: 'main', target: { oid: baseOid } },
+    ref: { target: { oid: head }, associatedPullRequests: { nodes: [] } },
+  }
+  writeFileSync(join(cwd, 'gh'), `#!/bin/sh
+    [ "$1 $2" = 'api graphql' ] || exit 1
+    printf '%s' '${JSON.stringify({ data: { repository } })}'
+  `, { mode: 0o755 })
+  const path = process.env.PATH
+  process.env.PATH = cwd + ':' + path
+  t.after(() => { process.env.PATH = path })
+  const checkout = { root: cwd, branch: 'feature' }
+  assert.equal(await lookupPullRequest(checkout), null)
+  const message = input(folder, 'clarify format')
+  const run = asking(t, message)
+  answer({ ...await run.next(), text: 'JSON' })
+  await run.done
+  await prompt({ ...message, text: 'please read' }, () => {})
+  const before = history(message.id)
+  const target = await lookupPullRequest({ ...checkout, taskId: message.id })
+  assert.equal(target.status, 'Create')
+  const request = { id: message.id, model: message.model, target }
+  const draft = await generatePullRequest(request)
+  assert.deepEqual(draft, { title: 'Improve formatting', description: '## Summary\n\nUse the new format.' })
+  const sent = requests.at(-1)
+  assert.equal(sent.model, 'tiny')
+  assert.equal(sent.tools?.length ?? 0, 0)
+  const context = JSON.parse(sent.messages.at(-1).content)
+  assert.match(context.conversation, /clarify format.*Which format\?.*JSON.*Hello there!.*please read/s)
+  assert.match(context.diff, /\+committed format/)
+  assert.equal(context.commits.trim(), 'Change the output format')
+  assert.doesNotMatch(JSON.stringify(context), /not published|local changes|context-marker|toolResult/)
+  assert.deepEqual(history(message.id), before)
+  const chat = { ...input(folder, 'read only'), id: 'pine-ask-' + randomUUID() }
+  await prompt(chat, () => {})
+  for (const id of [chat.id, input(folder, 'unstarted').id]) {
+    assert.equal(await lookupPullRequest({ ...checkout, taskId: id }), null)
+    await assert.rejects(generatePullRequest({ ...request, id }), /coding task/)
+    await assert.rejects(createPullRequest({ id, target, ...draft }), /coding task/)
+  }
+})
 
 test('after five seconds a temporary branch lets replies and follow-ups finish before the same request renames it', { timeout: 12000 }, async t => {
   const { cwd } = gitProject()
