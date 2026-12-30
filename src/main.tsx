@@ -2,14 +2,16 @@ import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
-  ChevronRight, Files, Folder, GitBranch, LoaderCircle, MessageCircle, PanelLeft,
+  ChevronRight, Files, Folder, GitBranch, GitCommitHorizontal, LoaderCircle, MessageCircle, PanelLeft,
 } from 'lucide-react'
-import { isProjectChat, type API, type Repository } from '../shared/protocol'
+import { isProjectChat, isStartedCodingTask, type API, type PullRequestTarget, type Repository } from '../shared/protocol'
 import { ConnectAccount } from './Accounts'
 import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
-import { GitPanel, PullRequestLink } from './GitPanel'
+import { QuickCommitDialog } from './GitDialog'
+import { GitPanel } from './GitPanel'
+import { PullRequestButton, PullRequestDialog } from './PullRequest'
 import { archiveSession, readWorktreeChoice, sidebarHistory, type ArchiveWorktree } from './sessionArchive'
 import { ArchiveDialog, RemoveProjectDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
@@ -24,7 +26,8 @@ function App() {
   const { task, sessions, newTask, setError, projectOf, runtime } = pine
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
-  const [dialog, setDialog] = useState<DialogName | 'connect' | { task: Task; tree: ArchiveWorktree }>()
+  const [dialog, setDialog] = useState<DialogName | 'connect' | 'commit' | { task: Task; tree: ArchiveWorktree } | { pr: PullRequestTarget }>()
+  const coding = isStartedCodingTask(task)
   const [panel, showPanel] = useState<'changes' | 'file' | 'git'>()
   const [file, setFile] = useState<API['previewFile'][0]>()
   const openFile = useCallback((href: string) => {
@@ -153,7 +156,12 @@ function App() {
           {isProjectChat(task.id) && <span className="chat-tag">Chat</span>}
         </div>
         {repo && <div className="header-actions">
-          {repo.branches.includes(repo.branch) && <PullRequestLink key={`${repo.root}:${repo.branch}`} repo={repo} onError={setError}/>}
+          {coding && repo.changes.length > 0 && repo.branch !== 'Detached HEAD' && <button className="quick-commit"
+            title="Quick Commit" aria-label="Quick Commit" aria-haspopup="dialog" onClick={() => setDialog('commit')}>
+            <GitCommitHorizontal/><span>Quick Commit</span>
+          </button>}
+          {repo.branches.includes(repo.branch) && <PullRequestButton key={`${repo.root}:${repo.branch}`} repo={repo}
+            canCreate={coding} onCreate={pr => setDialog({ pr })} onError={setError}/>}
           <button className={'pick ' + (panel === 'git' ? 'selected' : '')}
             title="Branches and worktrees" onClick={() => togglePanel('git')}><GitBranch/><span className="truncate">{repo.branch}</span></button>
           <button className={'icon changes ' + (filesOpen ? 'selected' : '')}
@@ -194,6 +202,9 @@ function App() {
           removed={removed}/>}
       </div>
     </main>
+    {dialog === 'commit' && <QuickCommitDialog id={task.id} model={pine.model} close={() => setDialog(undefined)} refresh={refresh}/>}
+    {typeof dialog === 'object' && 'pr' in dialog && <PullRequestDialog target={dialog.pr} id={task.id} model={pine.model}
+      dirty={!!repo?.changes.length} close={() => setDialog(undefined)} refresh={refresh}/>}
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}
     {dialog === 'connect' && <ConnectAccount pine={pine} close={() => setDialog(undefined)}/>}
     {removal && <RemoveProjectDialog plan={removal} close={() => setDialog(undefined)} remove={async () => {

@@ -15,6 +15,7 @@ console.debug = console.error
 async function main() {
   const sessions = await import('./sessions.js')
   const git = await import('./git.js')
+  const { pullRequest, openPullRequest } = await import('./pullRequests.js')
   const { Accounts } = await import('./accounts.js')
   const accounts = new Accounts(send, sessions.getDeviceId)
   // Exercise the real SDK and cached provider data before Rust commits a switch.
@@ -40,7 +41,8 @@ async function main() {
     previewFile: sessions.previewFile, revealFile: sessions.revealFile,
     prompt: input => sessions.prompt(input, (event: Update) => send(event)),
     answer: sessions.answer, stop: sessions.stop, git: git.repository, patch: git.patch,
-    pullRequest: git.pullRequest, openPullRequest: git.openPullRequest,
+    previewCommit: sessions.previewCommit, generateCommitMessage: sessions.generateCommitMessage, quickCommit: sessions.quickCommit,
+    pullRequest, openPullRequest, generatePullRequest: sessions.generatePullRequest, createPullRequest: sessions.createPullRequest,
     manage: input => git.manage(input, sessions.runningFolders),
   }
 

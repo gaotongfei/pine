@@ -140,9 +140,36 @@ export interface Repository {
   changes: Change[]
 }
 
+// A first send updates the timestamp before setup succeeds or a user message is delivered.
+export const isStartedCodingTask = (task: Thread & { lines?: Line[] }) =>
+  task.updated > 0 && !!task.cwd && pineSessionKind(task.id) === 'task' && !!task.lines?.some(line => line.role === 'user')
+
+export interface CommitTarget {
+  branch: string
+  head: string | null
+  tree: string
+  staged: boolean
+}
+
+export interface PullRequestTarget {
+  status: 'Create'
+  repository: string // GitHub owner/name, never a Git remote URL.
+  branch: string
+  base: string
+  head: string
+  baseOid: string
+  pushed: boolean
+  browser: boolean
+}
+
 export type PullRequestAction =
   | { status: 'Open' | 'Draft' | 'Merged' | 'Closed'; number: number; title: string; url: string }
-  | { status: 'Create'; base: string; pushed: boolean; url: string }
+  | PullRequestTarget
+
+export interface PullRequestText {
+  title: string
+  description: string
+}
 
 export interface GitAction {
   cwd: string
@@ -172,8 +199,13 @@ export interface API {
   answer: [{ id: string; requestId: string; text: string | null }, void] // null skips without answering.
   stop: [string, void]
   git: [string, Repository | null]
+  previewCommit: [{ id: string }, { target: CommitTarget; files: Change[] }]
+  generateCommitMessage: [{ id: string; target: CommitTarget; model: string }, string]
+  quickCommit: [{ id: string; target: CommitTarget; message: string }, void]
   pullRequest: [Pick<Repository, 'root' | 'branch'>, PullRequestAction | null]
   openPullRequest: [string, void]
+  generatePullRequest: [{ id: string; target: PullRequestTarget; model: string }, PullRequestText]
+  createPullRequest: [{ id: string; target: PullRequestTarget } & PullRequestText, void]
   patch: [{ cwd: string; path: string }, string]
   manage: [GitAction, string]
 }

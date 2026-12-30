@@ -4,10 +4,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
 import { ASK_USER, isProjectChat, pineSessionKind, type API, type Catalog, type Folder, type History, type Line, type Project, type Prompt, type Thread, type Update } from '../shared/protocol.js'
 import { accountProviders } from './accounts.js'
+import { commitChanges, commitPreview, commitSnapshot } from './commits.js'
 import { prepareTaskWorktree, renameTaskBranch, splitTaskTitle } from './git.js'
-import { openProjectHtml, readFilePreview, revealProjectFile } from './links.js'
+import { openProjectHtml, openWebLink, readFilePreview, revealProjectFile } from './links.js'
 import { agentDir, chatDir, sessionsDir } from './paths.js'
-import { askUserPrompts, chatSystemPrompt, nextStepSystemPrompt, titleSystemPrompt } from './prompts.js'
+import { askUserPrompts, chatSystemPrompt, commitSystemPrompt, nextStepSystemPrompt, pullRequestSystemPrompt, titleSystemPrompt } from './prompts.js'
+import { publishPullRequest, pullRequestChanges } from './pullRequests.js'
 import { createQuestions } from './questions.js'
 import { ai, pi, sdkArgs } from './sdk.js'
 import { webTools } from './web.js'
@@ -228,6 +230,95 @@ function managerFor(id: string, folder: Folder) {
   return { manager, created: true }
 }
 
+function selectedModel(runtime: ModelRuntime, key: string) {
+  const sep = key.indexOf('/')
+  const model = runtime.getModel(key.slice(0, sep), key.slice(sep + 1))
+  if (!model) throw new Error('Select an available Pi model.')
+  return model
+}
+
+// Derive the checkout and conversation from the same started coding session.
+// A dialog cannot authorize a commit or push in a frontend-supplied folder.
+function codingTask(id: string) {
+  const cwd = stored.get(id)?.cwd
+  if (!cwd || pineSessionKind(id) !== 'task') throw new Error('This action requires a coding task.')
+  const entries = (runs.get(id)?.manager ?? open(id)).getBranch()
+  if (!entries.some(e => e.type === 'message' && e.message.role === 'user')) throw new Error('Start the task first.')
+  return { cwd, entries }
+}
+
+export async function previewCommit({ id }: API['previewCommit'][0]) {
+  return commitPreview(codingTask(id).cwd)
+}
+
+export async function quickCommit({ id, target, message }: API['quickCommit'][0]) {
+  await commitSnapshot(codingTask(id).cwd, target, message)
+}
+
+export async function generateCommitMessage({ id, target, model }: API['generateCommitMessage'][0]) {
+  const changes = await commitChanges(codingTask(id).cwd, target)
+  const runtime = await pi.ModelRuntime.create()
+  try {
+    const line = await completeLine(runtime, selectedModel(runtime, model), commitSystemPrompt,
+      JSON.stringify(changes), closing.signal, 30000)
+    const subject = line.replace(/^["“`]+|["”`.]+$/g, '').trim()
+    if (!/^[a-z]+(?:\([^)]+\))?!?: .+/.test(subject) || subject.length > 72) {
+      throw new Error('Could not generate a short commit message. Try again or enter one manually.')
+    }
+    return subject
+  } finally {
+    await runtime.dispose()
+  }
+}
+
+export async function createPullRequest(input: API['createPullRequest'][0]) {
+  const { cwd } = codingTask(input.id)
+  const url = await publishPullRequest(cwd, input)
+  if (url) await openWebLink(url)
+}
+
+export async function generatePullRequest({ id, target, model }: API['generatePullRequest'][0]) {
+  const { cwd, entries } = codingTask(id)
+  const changes = await pullRequestChanges(cwd, target)
+  const text: string[] = []
+  for (const entry of entries) {
+    if (entry.type !== 'message') continue
+    const message = entry.message
+    if (message.role === 'user' || message.role === 'assistant') {
+      const content = typeof message.content === 'string' ? message.content :
+        message.content.filter(c => c.type === 'text').map(c => c.text).join('\n')
+      const line = content.split('\n\n[Attached file: ', 1)[0].trim()
+      if (line) text.push(`${message.role}: ${line.slice(0, 4000)}`)
+    } else if (message.role === 'toolResult' && message.toolName === ASK_USER) {
+      const [line] = toLines(message)
+      if (line.role === 'tool' && line.clarification?.answer) {
+        text.push(`assistant: ${line.clarification.question}\nuser: ${line.clarification.answer}`)
+      }
+    }
+  }
+  const conversation = [text[0], text.slice(1).join('\n').slice(-8000)].join('\n')
+  const runtime = await pi.ModelRuntime.create()
+  try {
+    const reply = await runtime.completeSimple(selectedModel(runtime, model), {
+      systemPrompt: pullRequestSystemPrompt,
+      messages: [{ role: 'user', content: JSON.stringify({ ...changes, conversation }), timestamp: Date.now() }],
+    }, {
+      maxTokens: 1200, maxRetries: 0, disableContinuation: true,
+      signal: AbortSignal.any([closing.signal, AbortSignal.timeout(45000)]),
+    })
+    if (reply.stopReason !== 'stop') throw new Error('Could not generate the pull request. Try again or enter it manually.')
+    try {
+      const { title, description } = JSON.parse(assistantText(reply).trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''))
+      if (typeof title === 'string' && title.trim() && typeof description === 'string' && description.trim()) {
+        return { title: title.replace(/\s+/g, ' ').trim(), description: description.trim() }
+      }
+    } catch { /* Keep the user's draft when the model returns malformed JSON. */ }
+    throw new Error('The model did not return a title and description. Try again or enter them manually.')
+  } finally {
+    await runtime.dispose()
+  }
+}
+
 // Keep these requests separate from the agent's tools and session history.
 async function completeLine(runtime: ModelRuntime, model: NonNullable<AgentSession['model']>,
   systemPrompt: string, content: string, signal: AbortSignal, timeout?: number) {
@@ -423,9 +514,7 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
   async function start() {
     const addWorktree = input.newWorktree ? await prepareTaskWorktree(input.cwd!) : undefined
     runtime = await pi.ModelRuntime.create()
-    const sep = input.model.indexOf('/')
-    const model = runtime.getModel(input.model.slice(0, sep), input.model.slice(sep + 1))
-    if (!model) throw new Error('Select an available Pi model.')
+    const model = selectedModel(runtime, input.model)
     const level = ai.getSupportedThinkingLevels(model).find(l => l === input.level)
     if (!level) throw new Error('Unsupported thinking level for this model.')
     if (run.stopped) return

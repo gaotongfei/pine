@@ -4,12 +4,14 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { isStartedCodingTask } from '../bridge-dist/shared/protocol.js'
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-home-')))
 process.env.HOME = home
 after(() => rmSync(home, { recursive: true, force: true }))
-const { manage, openPullRequest, patch, prepareTaskWorktree, projects, pullRequest, renameTaskBranch, repository } =
-  await import('../bridge-dist/bridge/git.js')
+const { manage, patch, prepareTaskWorktree, projects, renameTaskBranch, repository } = await import('../bridge-dist/bridge/git.js')
+const { openPullRequest, publishPullRequest, pullRequest } = await import('../bridge-dist/bridge/pullRequests.js')
+const { commitChanges, commitPreview, commitSnapshot } = await import('../bridge-dist/bridge/commits.js')
 
 test('local branches, worktrees and diffs including untracked files with spaces', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-')))
@@ -101,6 +103,83 @@ test('generated branch prefixes respect Git ref conflicts and never allow arbitr
   assert.equal((await create('unknown: Update docs')).project.branch, 'unknown-update-docs')
 })
 
+test('Quick Commit and PR creation are hidden on new tasks and in both chat modes', () => {
+  const task = { id: 'pine-task-' + crypto.randomUUID(), cwd: '/example', updated: 1, lines: [{ role: 'user', text: 'Start' }] }
+  assert.equal(isStartedCodingTask(task), true)
+  assert.equal(isStartedCodingTask({ ...task, updated: 0 }), false)
+  assert.equal(isStartedCodingTask({ ...task, lines: [] }), false)
+  assert.equal(isStartedCodingTask({ ...task, id: 'pine-ask-' + crypto.randomUUID() }), false)
+  assert.equal(isStartedCodingTask({ ...task, id: 'pine-chat-' + crypto.randomUUID(), cwd: null }), false)
+})
+
+function commitProject() {
+  const cwd = mkdtempSync(join(home, 'quick-commit-'))
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trimEnd()
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 'Pine')
+  git('config', 'user.email', 'pine@example.invalid')
+  git('config', 'commit.gpgSign', 'false')
+  return { cwd, git }
+}
+
+test('Quick Commit previews without staging and commits all new, edited and deleted files when the index is clean', async () => {
+  const { cwd, git } = commitProject()
+  writeFileSync(join(cwd, '.gitignore'), 'private.txt\n')
+  writeFileSync(join(cwd, 'private.txt'), 'do not include')
+  writeFileSync(join(cwd, 'old'), 'original')
+  const first = await commitPreview(cwd)
+  assert.equal(first.target.head, null)
+  assert.equal(first.target.staged, false)
+  assert.deepEqual(first.files.map(file => file.path), ['.gitignore', 'old'])
+  assert.throws(() => readFileSync(join(cwd, '.git/index')), { code: 'ENOENT' })
+  await commitSnapshot(cwd, first.target, 'chore: initialize')
+  assert.equal(git('status', '--porcelain'), '')
+  await assert.rejects(commitPreview(cwd), /no changes/)
+  const tree = join(home, 'quick-commit-worktree')
+  git('worktree', 'add', '-q', '-b', 'feature', tree)
+  rmSync(join(tree, 'old'))
+  writeFileSync(join(tree, '.gitignore'), 'private.txt\nother\n')
+  writeFileSync(join(tree, '-new file'), 'new content')
+  const { target, files } = await commitPreview(tree)
+  assert.equal(target.branch, 'feature')
+  assert.deepEqual(files.map(file => file.status).sort(), ['A', 'D', 'M'])
+  assert.match((await commitChanges(tree, target)).diff, /\+new content/)
+  assert.equal(git('-C', tree, 'diff', '--cached'), '')
+  await commitSnapshot(tree, target, 'feat: update content')
+  assert.equal(git('-C', tree, 'status', '--porcelain'), '')
+  assert.equal(git('show', 'feature:-new file'), 'new content')
+  assert.equal(git('log', '-1', '--format=%s'), 'chore: initialize')
+})
+
+test('Quick Commit rejects stale contents, changed staging, another index lock and failing hooks without losing changes', async () => {
+  const { cwd, git } = commitProject()
+  git('commit', '--allow-empty', '-qm', 'initial')
+  const file = join(cwd, 'file')
+  const index = join(cwd, '.git/index')
+  writeFileSync(file, 'one')
+  const { target } = await commitPreview(cwd)
+  writeFileSync(file, 'two')
+  await assert.rejects(commitSnapshot(cwd, undefined, 'fix: update'), /Review/)
+  await assert.rejects(commitSnapshot(cwd, target, '  '), /commit message/)
+  await assert.rejects(commitSnapshot(cwd, target, 'fix: update'), /changed/)
+  assert.equal(git('diff', '--cached'), '')
+  git('add', 'file')
+  await assert.rejects(commitChanges(cwd, target), /changed/)
+  await assert.rejects(commitSnapshot(cwd, target, 'fix: update'), /changed/)
+  const staged = await commitPreview(cwd)
+  const saved = readFileSync(index)
+  writeFileSync(index + '.lock', 'another operation')
+  await assert.rejects(commitSnapshot(cwd, staged.target, 'fix: update'), /busy/)
+  assert.equal(readFileSync(index + '.lock', 'utf8'), 'another operation')
+  rmSync(index + '.lock')
+  mkdirSync(join(cwd, '.git/hooks'), { recursive: true })
+  writeFileSync(join(cwd, '.git/hooks/pre-commit'), '#!/bin/sh\necho "hook failed" >&2\nexit 1\n', { mode: 0o755 })
+  await assert.rejects(commitSnapshot(cwd, staged.target, 'fix: update'), /hook failed/)
+  assert.deepEqual(readFileSync(index), saved)
+  assert.equal(readFileSync(file, 'utf8'), 'two')
+  assert.equal(git('log', '-1', '--format=%s'), 'initial')
+})
+
 test('GitHub links use the selected worktree and distinguish no PR from a failed lookup', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-github-')))
   const path = process.env.PATH
@@ -137,11 +216,9 @@ test('GitHub links use the selected worktree and distinguish no PR from a failed
   assert.deepEqual(await lookup([{ ...pr, state: 'OPEN' }]), { ...pr, status: 'Open' })
   assert.equal((await lookup([merged])).status, 'Merged')
   assert.equal((await lookup([{ ...pr, state: 'CLOSED' }])).status, 'Closed')
-  assert.deepEqual(await lookup([]), {
-    status: 'Create', base, pushed: true, url: `${url}/compare/release%2Fv1...feat%2Ffix%2317%26more?expand=1`,
-  })
-  assert.deepEqual(await lookup(null), { status: 'Create', base, pushed: false, url: `${url}/compare` })
-  assert.equal((await lookup([], base)).url, `${url}/compare`)
+  assert.equal(await lookup([]), null) // No verified commit IDs.
+  assert.equal(await lookup(null), null)
+  assert.equal(await lookup([], base), null)
   assert.equal(await lookup([{ ...pr, state: 'OPEN', url: 'https://example.org/pull/17' }]), null)
   writeFileSync(join(root, 'response'), JSON.stringify({
     data: { repository: { url, defaultBranchRef: { name: base }, ref: null } }, errors: [{ message: 'Unavailable' }],
@@ -151,7 +228,118 @@ test('GitHub links use the selected worktree and distinguish no PR from a failed
   assert.equal(await pullRequest({ root, branch }), null)
 })
 
-test('the PR opener rejects anything outside GitHub pull requests and comparisons', async () => {
+// Use a real bare remote for ls-remote and push. Only its displayed URL is stubbed.
+function prProject(t) {
+  const root = mkdtempSync(join(home, 'pr-'))
+  const origin = join(root, 'origin.git')
+  const base = 'release/v1'
+  const branch = 'feat/fix#17&more'
+  const path = process.env.PATH
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd: root, env: { ...process.env, PATH: path }, encoding: 'utf8',
+  }).trim()
+  git('init', '--bare', '-q', '-b', base, origin)
+  git('init', '-q', '-b', base)
+  git('config', 'user.name', 'Pine')
+  git('config', 'user.email', 'pine@example.invalid')
+  git('remote', 'add', 'origin', origin)
+  git('commit', '--allow-empty', '-qm', 'initial')
+  git('push', '-q', 'origin', base)
+  const baseOid = git('rev-parse', 'HEAD')
+  const file = join(root, 'change')
+  const commit = value => {
+    writeFileSync(file, value)
+    git('add', 'change')
+    git('commit', '-qm', value)
+    return git('rev-parse', 'HEAD')
+  }
+  writeFileSync(join(root, 'git'), `#!/bin/sh
+    if [ "$3 $4" = 'remote get-url' ]; then
+      printf '%s\\n' 'git@github.com:example/pine.git'
+      exit 0
+    fi
+    PATH="$PINE_TEST_PATH" exec git "$@"
+  `, { mode: 0o755 })
+  process.env.PINE_TEST_PATH = path
+  process.env.PATH = root
+  t.after(() => { process.env.PATH = path; delete process.env.PINE_TEST_PATH })
+  return { root, git, branch, base, baseOid, commit, file }
+}
+
+test('CLI creation checks commits, push consent and checkout identity, and publishes only the reviewed commit', async t => {
+  const { root, git, branch, base, baseOid, commit, file } = prProject(t)
+  const lookup = (remoteHead, defaultHead = baseOid) => {
+    const ref = remoteHead ? { target: { oid: remoteHead }, associatedPullRequests: { nodes: [] } } : null
+    const repository = { url: 'https://github.com/example/pine', defaultBranchRef: { name: base, target: { oid: defaultHead } }, ref }
+    writeFileSync(join(root, 'response'), JSON.stringify({ data: { repository } }) + '\n')
+    return pullRequest({ root, branch })
+  }
+  writeFileSync(join(root, 'gh'), `#!/bin/sh
+    [ "$GH_PROMPT_DISABLED" = 1 ] || exit 1
+    if [ "$1 $2" = 'api graphql' ]; then
+      IFS= read -r reply < response || exit 1
+      printf '%s' "$reply"
+    elif [ "$1 $2" = 'pr create' ]; then
+      printf '%s\\0' "$@" > created
+    else exit 1; fi
+  `, { mode: 0o755 })
+  const later = commit('later default branch change')
+  await lookup(null)
+  assert.equal(await pullRequest({ root, branch: base }), null)
+  git('switch', '-qc', branch, baseOid)
+  writeFileSync(file, 'not committed')
+  assert.equal(await lookup(null), null)
+  assert.equal(await lookup(null, later), null) // Behind, not ahead.
+  const first = commit('first')
+  const target = await lookup(null)
+  assert.deepEqual(target, { status: 'Create', repository: 'example/pine', base, branch, head: first, baseOid, pushed: false, browser: false })
+  const input = { target, title: 'Handle & preserve "quotes"', description: '## Changes\n\n- $test' }
+  await assert.rejects(publishPullRequest(root, { ...input, title: '  ' }), /Invalid/)
+  await assert.rejects(publishPullRequest(root, { ...input, target: { ...target, pushed: true } }), /changed/)
+  git('push', '-q', 'origin', branch)
+  assert.equal((await lookup(first)).pushed, true)
+  const head = commit('second')
+  await assert.rejects(publishPullRequest(root, input), /changed/)
+  assert.equal(git('ls-remote', 'origin', `refs/heads/${branch}`), `${first}\trefs/heads/${branch}`)
+  const current = await lookup(first)
+  assert.equal(current.pushed, false) // Existing remote branch with unpublished commits.
+  writeFileSync(file, 'staged but not committed')
+  git('add', 'change')
+  writeFileSync(file, 'unstaged')
+  assert.equal(await publishPullRequest(root, { ...input, target: current }), undefined)
+  assert.equal(git('ls-remote', 'origin', `refs/heads/${branch}`), `${head}\trefs/heads/${branch}`)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.equal(git('show', ':change'), 'staged but not committed')
+  assert.equal(readFileSync(file, 'utf8'), 'unstaged')
+  assert.deepEqual(readFileSync(join(root, 'created'), 'utf8').split('\0'), [
+    'pr', 'create', '--repo', 'github.com/example/pine', '--base', base, '--head', branch,
+    '--title', input.title, '--body', input.description, '',
+  ])
+})
+
+test('only a missing CLI falls back to the default GitHub comparison with editable fields encoded', async t => {
+  const { root, git, branch, base, commit } = prProject(t)
+  // Keep Homebrew out of the missing-binary test, even on a developer Mac.
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: 'linux' })
+  t.after(() => Object.defineProperty(process, 'platform', platform))
+  git('switch', '-qc', branch)
+  const head = commit('publish me')
+  const target = await pullRequest({ root, branch })
+  assert.equal(target.browser, true)
+  assert.equal(target.base, base)
+  assert.equal(target.pushed, false)
+  const input = { target, title: 'Fix #17 & more', description: '## Why?\n\nA+B & C 🎄' }
+  const url = new URL(await publishPullRequest(root, input))
+  assert.equal(url.origin + url.pathname, 'https://github.com/example/pine/compare/release%2Fv1...feat%2Ffix%2317%26more')
+  assert.deepEqual(Object.fromEntries(url.searchParams), { expand: '1', title: input.title, body: input.description })
+  assert.equal(git('ls-remote', 'origin', `refs/heads/${branch}`), `${head}\trefs/heads/${branch}`)
+  assert.equal((await pullRequest({ root, branch })).pushed, true)
+  writeFileSync(join(root, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  assert.equal(await pullRequest({ root, branch }), null) // Not authenticated or failed query.
+})
+
+test('the PR opener rejects anything outside GitHub pull requests', async () => {
   for (const url of [
     'file:///tmp/test', 'https://github.com@example.org/pine/app/pull/1', 'https://github.com/pine/app/settings',
     'https://github.com/pine/../pull/1', 'https://github.com/pine/app/compare/main...dev?redirect=elsewhere',

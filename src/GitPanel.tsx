@@ -1,45 +1,13 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowUpRight, Check, ChevronRight, GitBranch, GitFork, GitMerge, GitPullRequest, GitPullRequestClosed,
-  GitPullRequestCreate, GitPullRequestDraft, LoaderCircle, Plus, RefreshCw, Trash2,
+  ArrowUpRight, Check, ChevronRight, GitBranch, GitFork, LoaderCircle, Plus, RefreshCw, Trash2,
 } from 'lucide-react'
-import type { API, Change, GitAction, PullRequestAction, Repository } from '../shared/protocol'
+import type { API, Change, GitAction, Repository } from '../shared/protocol'
 import { request } from './bridge'
 import { Close, Diff } from './common'
 import { FileViewer } from './FileViewer'
 import { ResizablePanel } from './ResizablePanel'
 import { reason } from './usePine'
-
-const pullIcons = {
-  Open: GitPullRequest, Draft: GitPullRequestDraft, Merged: GitMerge, Closed: GitPullRequestClosed, Create: GitPullRequestCreate,
-}
-
-function pullTitle(pr: PullRequestAction, branch: string) {
-  if (pr.status !== 'Create') return `${pr.title}\n${pr.status} · View #${pr.number} on GitHub`
-  if (!pr.pushed) return `Push ${branch} before creating a pull request.\nCompare branches on GitHub`
-  if (pr.base === branch) return 'Choose branches for a pull request on GitHub'
-  return `Create a pull request on GitHub\n${branch} → ${pr.base}`
-}
-
-export function PullRequestLink({ repo, onError }: { repo: Repository; onError: (message: string) => void }) {
-  const [pr, setPr] = useState<PullRequestAction | null>(null)
-  useEffect(() => {
-    let stale = false
-    const { root, branch } = repo
-    request('pullRequest', { root, branch }).catch(() => null).then(result => {
-      if (!stale) setPr(result)
-    })
-    return () => { stale = true }
-  }, [repo])
-  if (!pr) return null
-  const Icon = pullIcons[pr.status]
-  const create = pr.status === 'Create'
-  return <button role="link" className="pull-request" data-status={pr.status} title={pullTitle(pr, repo.branch)}
-    aria-label={create ? 'Create PR on GitHub' : `View ${pr.status.toLowerCase()} pull request #${pr.number} on GitHub: ${pr.title}`}
-    onClick={() => request('openPullRequest', pr.url).catch(e => onError(reason(e)))}>
-    <Icon/>{create ? 'Create PR' : `#${pr.number}`}<ArrowUpRight/>
-  </button>
-}
 
 function FileDiff({ file, cwd }: { file: Change; cwd: string }) {
   const [open, set] = useState(false)
