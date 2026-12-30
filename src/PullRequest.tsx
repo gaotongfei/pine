@@ -12,20 +12,20 @@ const pullIcons = {
   Open: GitPullRequest, Draft: GitPullRequestDraft, Merged: GitMerge, Closed: GitPullRequestClosed,
 }
 
-export function PullRequestButton({ repo, canCreate, onCreate, onError }: {
-  repo: Repository; canCreate: boolean; onCreate: (target: PullRequestTarget) => void; onError: (message: string) => void
+export function PullRequestButton({ repo, taskId, onCreate, onError }: {
+  repo: Repository; taskId?: string; onCreate: (target: PullRequestTarget) => void; onError: (message: string) => void
 }) {
   const [pr, setPr] = useState<PullRequestAction | null>(null)
   useEffect(() => {
     let stale = false
     const { root, branch } = repo
-    request('pullRequest', { root, branch }).catch(() => null).then(result => {
+    request('pullRequest', { root, branch, taskId }).catch(() => null).then(result => {
       if (!stale) setPr(result)
     })
     return () => { stale = true }
-  }, [repo])
+  }, [repo, taskId])
   if (!pr) return null
-  if (pr.status === 'Create') return canCreate && <button className="pull-request" data-status="Create"
+  if (pr.status === 'Create') return !!taskId && <button className="pull-request" data-status="Create"
     title={`Create a pull request\n${pr.branch} → ${pr.base}`} aria-haspopup="dialog" onClick={() => onCreate(pr)}>
     <GitPullRequestCreate/>Create PR
   </button>

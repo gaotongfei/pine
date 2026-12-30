@@ -161,7 +161,7 @@ function App() {
             <GitCommitHorizontal/><span>Quick Commit</span>
           </button>}
           {repo.branches.includes(repo.branch) && <PullRequestButton key={`${repo.root}:${repo.branch}`} repo={repo}
-            canCreate={coding} onCreate={pr => setDialog({ pr })} onError={setError}/>}
+            taskId={coding ? task.id : undefined} onCreate={pr => setDialog({ pr })} onError={setError}/>}
           <button className={'pick ' + (panel === 'git' ? 'selected' : '')}
             title="Branches and worktrees" onClick={() => togglePanel('git')}><GitBranch/><span className="truncate">{repo.branch}</span></button>
           <button className={'icon changes ' + (filesOpen ? 'selected' : '')}

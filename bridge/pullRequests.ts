@@ -42,15 +42,15 @@ function githubRepo(url: string) {
   return /^(?:https:\/\/(?:[^/\s@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/(?!\.{1,2}$)[\w.-]+)$/i.exec(url.replace(/\/$/, ''))?.[1]
 }
 
-// Only use a single, known GitHub destination. In particular a remote can have
-// separate push URLs, or gh may have selected an upstream instead of a fork.
-async function githubRemote(root: string, pushTo?: string) {
+// Match the URL for the operation: fetch and push can use different repos,
+// and gh may have selected an upstream instead of the user's fork.
+async function githubRemote(root: string, match?: { repository: string; push?: boolean }) {
   const names = (await git(root, 'remote')).trim().split('\n').filter(Boolean)
-  const candidates = pushTo || names.length === 1 ? names : names.filter(name => name === 'origin')
+  const candidates = match || names.length === 1 ? names : names.filter(name => name === 'origin')
   for (const name of candidates) {
-    const urls = await git(root, 'remote', 'get-url', ...(pushTo ? ['--push'] : []), '--all', '--', name)
+    const urls = await git(root, 'remote', 'get-url', ...(match?.push ? ['--push'] : []), '--all', '--', name)
     const repository = githubRepo(urls.trimEnd().replace(/\.git\/?$/, ''))
-    if (repository && (!pushTo || repository.toLowerCase() === pushTo.toLowerCase())) return { name, repository }
+    if (repository && (!match || repository.toLowerCase() === match.repository.toLowerCase())) return { name, repository }
   }
 }
 
@@ -63,6 +63,16 @@ async function target({ root, branch }: Checkout, repository: string | undefined
   const [current, commit] = await Promise.all([git(root, 'branch', '--show-current'), git(root, 'rev-parse', '--verify', 'HEAD')])
   const head = commit.trim()
   if (current.trim() !== branch || head === baseOid) return null
+  // Both GraphQL and ls-remote can report a tip newer than our last fetch.
+  // Fetch only its history, without moving refs or replacing the user's FETCH_HEAD.
+  try { await git(root, 'cat-file', '-e', baseOid) }
+  catch (error) {
+    if ((error as { code?: number }).code !== 1) throw error
+    const remote = await githubRemote(root, { repository })
+    if (!remote) return null
+    await git(root, 'fetch', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-write-fetch-head',
+      '--refmap=', '--', remote.name, baseOid)
+  }
   // A behind-only branch has no commits to propose. Require a known common history.
   const ancestor = await git(root, 'merge-base', baseOid, head)
   if (ancestor.trim() === head) return null
@@ -83,7 +93,7 @@ async function browserTarget(checkout: Checkout) {
   return base && baseOid ? target(checkout, remote.repository, base, baseOid, tips.get(ref) ?? null, true) : null
 }
 
-export async function pullRequest(checkout: Checkout): Promise<PullRequestAction | null> {
+export async function pullRequest(checkout: Checkout, canCreate = true): Promise<PullRequestAction | null> {
   const { root, branch } = checkout
   try {
     const stdout = await gh(root, [
@@ -103,12 +113,13 @@ export async function pullRequest(checkout: Checkout): Promise<PullRequestAction
         state === 'MERGED' ? 'Merged' : state === 'CLOSED' ? 'Closed' : null
       return status ? { number, title, url, status } : null
     }
+    if (!canCreate) return null
     const base = repo.defaultBranchRef
     return await target(checkout, githubRepo(repo.url), base.name, base.target.oid,
       repo.ref === null ? null : repo.ref.target.oid, false)
   } catch (error) {
     // Only a missing CLI warrants the browser path. A failed lookup is not proof of no PR.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return browserTarget(checkout).catch(() => null)
+    if (canCreate && (error as NodeJS.ErrnoException).code === 'ENOENT') return browserTarget(checkout).catch(() => null)
     return null
   }
 }
@@ -140,7 +151,7 @@ export async function publishPullRequest(root: string, input: API['createPullReq
   if (!title || /[\r\n\0]/.test(title) || description.includes('\0')) throw new Error('Invalid pull request title or description.')
   const { repository, branch, base, head, browser, pushed } = await verifiedTarget(root, input.target)
   if (!pushed) {
-    const remote = await githubRemote(root, repository)
+    const remote = await githubRemote(root, { repository, push: true })
     if (!remote) throw new Error(`No matching GitHub push remote for ${repository}.`)
     // Push exactly the approved commit, never the index, a moving HEAD, or extra tags.
     await git(root, 'push', '--no-follow-tags', '--recurse-submodules=no', '--', remote.name, `${head}:refs/heads/${branch}`)

@@ -145,7 +145,7 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
 const {
   prompt, answer, history, list, stop, catalog, runningFolders, previewFile, openHtmlFile, revealFile, shutdown,
-  generatePullRequest, createPullRequest, previewCommit, generateCommitMessage, quickCommit,
+  lookupPullRequest, generatePullRequest, createPullRequest, previewCommit, generateCommitMessage, quickCommit,
 } = await import('../bridge-dist/bridge/sessions.js')
 const { prepareTaskWorktree, projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
@@ -493,14 +493,16 @@ test('a PR draft uses the coding task, its selected model and committed changes 
   const path = process.env.PATH
   process.env.PATH = cwd + ':' + path
   t.after(() => { process.env.PATH = path })
-  const { pullRequest } = await import('../bridge-dist/bridge/pullRequests.js')
-  const target = await pullRequest({ root: cwd, branch: 'feature' })
+  const checkout = { root: cwd, branch: 'feature' }
+  assert.equal(await lookupPullRequest(checkout), null)
   const message = input(folder, 'clarify format')
   const run = asking(t, message)
   answer({ ...await run.next(), text: 'JSON' })
   await run.done
   await prompt({ ...message, text: 'please read' }, () => {})
   const before = history(message.id)
+  const target = await lookupPullRequest({ ...checkout, taskId: message.id })
+  assert.equal(target.status, 'Create')
   const request = { id: message.id, model: message.model, target }
   const draft = await generatePullRequest(request)
   assert.deepEqual(draft, { title: 'Improve formatting', description: '## Summary\n\nUse the new format.' })
@@ -516,6 +518,7 @@ test('a PR draft uses the coding task, its selected model and committed changes 
   const chat = { ...input(folder, 'read only'), id: 'pine-ask-' + randomUUID() }
   await prompt(chat, () => {})
   for (const id of [chat.id, input(folder, 'unstarted').id]) {
+    assert.equal(await lookupPullRequest({ ...checkout, taskId: id }), null)
     await assert.rejects(generatePullRequest({ ...request, id }), /coding task/)
     await assert.rejects(createPullRequest({ id, target, ...draft }), /coding task/)
   }

@@ -10,7 +10,7 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-home-')))
 process.env.HOME = home
 after(() => rmSync(home, { recursive: true, force: true }))
 const { manage, patch, prepareTaskWorktree, projects, renameTaskBranch, repository } = await import('../bridge-dist/bridge/git.js')
-const { openPullRequest, publishPullRequest, pullRequest } = await import('../bridge-dist/bridge/pullRequests.js')
+const { openPullRequest, publishPullRequest, pullRequest, pullRequestChanges } = await import('../bridge-dist/bridge/pullRequests.js')
 const { commitChanges, commitPreview, commitSnapshot } = await import('../bridge-dist/bridge/commits.js')
 
 test('local branches, worktrees and diffs including untracked files with spaces', async t => {
@@ -317,12 +317,50 @@ test('CLI creation checks commits, push consent and checkout identity, and publi
   ])
 })
 
-test('only a missing CLI falls back to the default GitHub comparison with editable fields encoded', async t => {
-  const { root, git, branch, base, commit } = prProject(t)
+function hideGitHubCli(t) {
   // Keep Homebrew out of the missing-binary test, even on a developer Mac.
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')
   Object.defineProperty(process, 'platform', { value: 'linux' })
   t.after(() => Object.defineProperty(process, 'platform', platform))
+}
+
+for (const browser of [false, true]) {
+  test(`${browser ? 'Browser' : 'CLI'} PR lookup resolves a remote-only base without moving local refs`, async t => {
+    const { root, git, branch, base, baseOid, commit, file } = prProject(t)
+    git('switch', '-qc', branch)
+    const head = commit('task change')
+    writeFileSync(file, 'uncommitted work')
+    const other = mkdtempSync(join(home, 'contributor-'))
+    git('clone', '-q', '--no-local', join(root, 'origin.git'), other)
+    git('-C', other, '-c', 'user.name=Pine', '-c', 'user.email=pine@example.invalid', 'commit', '--allow-empty', '-qm', 'upstream')
+    git('-C', other, 'push', '-q', 'origin', base)
+    const remoteBase = git('-C', other, 'rev-parse', 'HEAD')
+    if (browser) hideGitHubCli(t)
+    else {
+      const repository = { url: 'https://github.com/example/pine', defaultBranchRef: { name: base, target: { oid: remoteBase } }, ref: null }
+      writeFileSync(join(root, 'gh'), `#!/bin/sh\nprintf '%s' '${JSON.stringify({ data: { repository } })}'\n`, { mode: 0o755 })
+    }
+    const fetchHead = join(root, '.git', 'FETCH_HEAD')
+    writeFileSync(fetchHead, 'previous fetch\n')
+    assert.equal(await pullRequest({ root, branch }, false), null) // Read-only status lookup.
+    assert.throws(() => git('cat-file', '-e', remoteBase), { status: 1 })
+    const target = await pullRequest({ root, branch })
+    assert.deepEqual(target, { status: 'Create', repository: 'example/pine', base, branch, head, baseOid: remoteBase, pushed: false, browser })
+    assert.equal(git('merge-base', remoteBase, head), baseOid)
+    const changes = await pullRequestChanges(root, target)
+    assert.equal(changes.commits.trim(), 'task change')
+    assert.match(changes.diff, /\+task change/)
+    assert.equal(git('rev-parse', `origin/${base}`), baseOid)
+    assert.equal(readFileSync(fetchHead, 'utf8'), 'previous fetch\n')
+    assert.equal(git('branch', '--show-current'), branch)
+    assert.equal(git('rev-parse', 'HEAD'), head)
+    assert.equal(readFileSync(file, 'utf8'), 'uncommitted work')
+  })
+}
+
+test('only a missing CLI falls back to the default GitHub comparison with editable fields encoded', async t => {
+  const { root, git, branch, base, commit } = prProject(t)
+  hideGitHubCli(t)
   git('switch', '-qc', branch)
   const head = commit('publish me')
   const target = await pullRequest({ root, branch })

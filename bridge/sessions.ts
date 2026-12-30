@@ -9,7 +9,7 @@ import { prepareTaskWorktree, renameTaskBranch, splitTaskTitle } from './git.js'
 import { openProjectHtml, openWebLink, readFilePreview, revealProjectFile } from './links.js'
 import { agentDir, chatDir, sessionsDir } from './paths.js'
 import { askUserPrompts, chatSystemPrompt, commitSystemPrompt, nextStepSystemPrompt, pullRequestSystemPrompt, titleSystemPrompt } from './prompts.js'
-import { publishPullRequest, pullRequestChanges } from './pullRequests.js'
+import { publishPullRequest, pullRequest, pullRequestChanges } from './pullRequests.js'
 import { createQuestions } from './questions.js'
 import { ai, pi, sdkArgs } from './sdk.js'
 import { webTools } from './web.js'
@@ -269,6 +269,13 @@ export async function generateCommitMessage({ id, target, model }: API['generate
   } finally {
     await runtime.dispose()
   }
+}
+
+// New tasks and chats can show existing PRs, but only a stored coding task
+// may fetch objects, and only in its own checkout.
+export function lookupPullRequest({ root, branch, taskId }: API['pullRequest'][0]) {
+  const cwd = taskId && pineSessionKind(taskId) === 'task' && stored.get(taskId)?.cwd
+  return pullRequest({ root: cwd || root, branch }, !!cwd)
 }
 
 export async function createPullRequest(input: API['createPullRequest'][0]) {

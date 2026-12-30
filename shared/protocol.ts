@@ -202,7 +202,7 @@ export interface API {
   previewCommit: [{ id: string }, { target: CommitTarget; files: Change[] }]
   generateCommitMessage: [{ id: string; target: CommitTarget; model: string }, string]
   quickCommit: [{ id: string; target: CommitTarget; message: string }, void]
-  pullRequest: [Pick<Repository, 'root' | 'branch'>, PullRequestAction | null]
+  pullRequest: [Pick<Repository, 'root' | 'branch'> & { taskId?: string }, PullRequestAction | null]
   openPullRequest: [string, void]
   generatePullRequest: [{ id: string; target: PullRequestTarget; model: string }, PullRequestText]
   createPullRequest: [{ id: string; target: PullRequestTarget } & PullRequestText, void]
