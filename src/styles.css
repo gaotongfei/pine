@@ -136,18 +136,20 @@ main { min-width: 0; flex: 1; display: flex; flex-direction: column }
 header { padding: 0 18px 0 22px; border-bottom: 1px solid var(--edge); color: var(--sub) }
 .no-sidebar header { padding-left: 90px }
 .crumbs, .header-actions { display: flex; align-items: center; gap: 9px; min-width: 0 }
-header:has(.pull-request, .quick-commit) .crumbs { flex: 1; container-type: inline-size; overflow: hidden }
+header:has(.pull-request, .commit-button, .push-branch) .crumbs { flex: 1; container-type: inline-size; overflow: hidden }
 .crumbs > span.truncate { max-width: 200px; flex-shrink: 0 }
 .crumbs svg.lucide-chevron-right { color: var(--dim); width: 13px }
 .crumbs strong { color: var(--text); font-weight: 490 }
 .crumbs > * { pointer-events: none }
 .header-actions { margin-left: auto; gap: 5px; flex-shrink: 0 }
 .header-actions .pick { max-width: 155px; margin-right: 3px }
-.quick-commit, .pull-request { height: 26px; padding: 0 7px; gap: 5px; font-size: 12px; font-weight: 520; color: var(--mint); background: color-mix(in srgb, currentColor 8%, transparent) }
+.commit-button, .push-branch, .pull-request { height: 26px; padding: 0 7px; gap: 5px; font-size: 12px; font-weight: 520; color: var(--mint); background: color-mix(in srgb, currentColor 8%, transparent) }
 .pull-request[data-status=Draft], .pull-request[data-status=Create] { color: var(--sub) }
 .pull-request[data-status=Merged] { color: #c5a5fa }
 .pull-request[data-status=Closed] { color: var(--red) }
-.quick-commit svg, .pull-request svg { width: 14px; height: 14px }
+.commit-button svg, .push-branch svg, .pull-request svg { width: 14px; height: 14px }
+.push-branch { font-variant-numeric: tabular-nums }
+.push-branch:disabled, .pull-request:disabled { opacity: .65 }
 .pull-request svg:last-child { width: 12px; height: 12px; margin-left: -2px; opacity: .8 }
 .icon.changes { padding: 0 6px; gap: 4px }
 .changes small { color: var(--text) }
@@ -396,7 +398,7 @@ p[role=status] { overflow-wrap: anywhere; max-height: 80px; overflow: auto; user
 .diff .removed { color: #f2aaaa; background: #e3595b19 }
 .diff .hunk { color: #a1bff5; background: #789efe14 }
 @media (max-width: 1100px) {
-  .quick-commit span { display: none }
+  .header-actions:has(.push-branch) .commit-button span { display: none }
   .header-actions .pick { max-width: 110px }
   .crumbs > span.truncate { max-width: 110px }
 }

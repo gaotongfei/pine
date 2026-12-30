@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowRight, ArrowUpRight, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestCreate,
-  GitPullRequestDraft,
+  ArrowRight, ArrowUp, ArrowUpRight, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestCreate,
+  GitPullRequestDraft, LoaderCircle,
 } from 'lucide-react'
-import type { PullRequestAction, PullRequestTarget, Repository } from '../shared/protocol'
+import type { PullRequestAction, PullRequestTarget, PushTarget, Repository } from '../shared/protocol'
 import { request } from './bridge'
 import { GitDialog, type GitDialogProps } from './GitDialog'
 import { reason } from './usePine'
@@ -12,20 +12,53 @@ const pullIcons = {
   Open: GitPullRequest, Draft: GitPullRequestDraft, Merged: GitMerge, Closed: GitPullRequestClosed,
 }
 
-export function PullRequestButton({ repo, taskId, onCreate, onError }: {
-  repo: Repository; taskId?: string; onCreate: (target: PullRequestTarget) => void; onError: (message: string) => void
+export function RemoteActions({ repo, taskId, onCreate, onError, refresh }: {
+  repo: Repository; taskId?: string; onCreate: (target: PullRequestTarget) => void; onError: (message: string) => void; refresh: () => void
 }) {
   const [pr, setPr] = useState<PullRequestAction | null>(null)
+  const [target, setTarget] = useState<PushTarget | null>(null)
+  const [pushing, setPushing] = useState(false)
   useEffect(() => {
     let stale = false
     const { root, branch } = repo
     request('pullRequest', { root, branch, taskId }).catch(() => null).then(result => {
       if (!stale) setPr(result)
     })
+    if (taskId) request('pushStatus', { id: taskId, branch }).catch(() => null).then(result => {
+      if (!stale) setTarget(result)
+    })
     return () => { stale = true }
   }, [repo, taskId])
-  if (!pr) return null
-  if (pr.status === 'Create') return !!taskId && <button className="pull-request" data-status="Create"
+
+  async function push() {
+    if (!taskId || !target || pushing) return
+    setPushing(true)
+    onError('')
+    try {
+      await request('pushBranch', { id: taskId, target })
+      setTarget(null)
+      // Don't open a stale “Push & Create PR” dialog while GitHub refreshes.
+      setPr(current => current?.status === 'Create' ? null : current)
+    } catch (e) { onError(reason(e)) }
+    finally {
+      setPushing(false)
+      refresh()
+    }
+  }
+
+  return <>
+    {taskId && target && <button className="push-branch" disabled={pushing} onClick={push}
+      title={`Push ${target.count} ${target.count === 1 ? 'commit' : 'commits'} to ${target.remote}/${target.branch}`}>
+      {pushing ? <><LoaderCircle className="spin"/>Pushing…</> : <><ArrowUp/>Push {target.count}</>}
+    </button>}
+    {pr && (taskId || pr.status !== 'Create') && <PullRequestButton pr={pr} onCreate={onCreate} onError={onError} pushing={pushing}/>}
+  </>
+}
+
+function PullRequestButton({ pr, onCreate, onError, pushing }: {
+  pr: PullRequestAction; onCreate: (target: PullRequestTarget) => void; onError: (message: string) => void; pushing: boolean
+}) {
+  if (pr.status === 'Create') return <button className="pull-request" data-status="Create" disabled={pushing}
     title={`Create a pull request\n${pr.branch} → ${pr.base}`} aria-haspopup="dialog" onClick={() => onCreate(pr)}>
     <GitPullRequestCreate/>Create PR
   </button>

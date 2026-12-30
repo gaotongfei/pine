@@ -12,6 +12,7 @@ after(() => rmSync(home, { recursive: true, force: true }))
 const { manage, patch, prepareTaskWorktree, projects, renameTaskBranch, repository } = await import('../bridge-dist/bridge/git.js')
 const { openPullRequest, publishPullRequest, pullRequest, pullRequestChanges } = await import('../bridge-dist/bridge/pullRequests.js')
 const { commitChanges, commitPreview, commitSnapshot } = await import('../bridge-dist/bridge/commits.js')
+const { pushTarget, pushToRemote } = await import('../bridge-dist/bridge/remotes.js')
 
 test('local branches, worktrees and diffs including untracked files with spaces', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pine-git-')))
@@ -103,7 +104,7 @@ test('generated branch prefixes respect Git ref conflicts and never allow arbitr
   assert.equal((await create('unknown: Update docs')).project.branch, 'unknown-update-docs')
 })
 
-test('Quick Commit and PR creation are hidden on new tasks and in both chat modes', () => {
+test('Commit, Push and PR creation are hidden on new tasks and in both chat modes', () => {
   const task = { id: 'pine-task-' + crypto.randomUUID(), cwd: '/example', updated: 1, lines: [{ role: 'user', text: 'Start' }] }
   assert.equal(isStartedCodingTask(task), true)
   assert.equal(isStartedCodingTask({ ...task, updated: 0 }), false)
@@ -122,7 +123,7 @@ function commitProject() {
   return { cwd, git }
 }
 
-test('Quick Commit previews without staging and commits all new, edited and deleted files when the index is clean', async () => {
+test('Commit previews without staging and commits all new, edited and deleted files when the index is clean', async () => {
   const { cwd, git } = commitProject()
   writeFileSync(join(cwd, '.gitignore'), 'private.txt\n')
   writeFileSync(join(cwd, 'private.txt'), 'do not include')
@@ -151,7 +152,7 @@ test('Quick Commit previews without staging and commits all new, edited and dele
   assert.equal(git('log', '-1', '--format=%s'), 'chore: initialize')
 })
 
-test('Quick Commit rejects stale contents, changed staging, another index lock and failing hooks without losing changes', async () => {
+test('Commit rejects stale contents, changed staging, another index lock and failing hooks without losing changes', async () => {
   const { cwd, git } = commitProject()
   git('commit', '--allow-empty', '-qm', 'initial')
   const file = join(cwd, 'file')
@@ -178,6 +179,96 @@ test('Quick Commit rejects stale contents, changed staging, another index lock a
   assert.deepEqual(readFileSync(index), saved)
   assert.equal(readFileSync(file, 'utf8'), 'two')
   assert.equal(git('log', '-1', '--format=%s'), 'initial')
+})
+
+test('Push counts new and published branch commits on a non-GitHub remote and leaves the index and worktree alone', async () => {
+  const { cwd, git } = commitProject()
+  const remote = mkdtempSync(join(home, 'team-'))
+  git('init', '--bare', '-q', '-b', 'main', remote)
+  git('remote', 'add', 'team', remote)
+  const commit = message => git('commit', '--allow-empty', '-qm', message)
+  commit('initial')
+  git('push', '-q', 'team', 'main')
+  const branch = 'feat/new'
+  git('switch', '-qc', branch)
+  assert.equal(await pushTarget(cwd, branch), null)
+  commit('first')
+  const stale = await pushTarget(cwd, branch)
+  commit('second')
+  await assert.rejects(pushToRemote(cwd, stale), /Refresh Git/)
+  assert.equal(git('ls-remote', 'team', `refs/heads/${branch}`), '')
+  const target = await pushTarget(cwd, branch)
+  assert.equal(target.remote, 'team')
+  assert.equal(target.count, 2)
+  await pushToRemote(cwd, target)
+  assert.equal(await pushTarget(cwd, branch), null)
+  commit('follow-up')
+  const next = await pushTarget(cwd, branch)
+  assert.equal(next.count, 1)
+  const file = join(cwd, 'draft')
+  writeFileSync(file, 'staged')
+  git('add', 'draft')
+  writeFileSync(file, 'unstaged')
+  await pushToRemote(cwd, next)
+  assert.equal(git('rev-parse', 'HEAD'), next.head)
+  assert.equal(git('ls-remote', 'team', `refs/heads/${branch}`), `${next.head}\trefs/heads/${branch}`)
+  assert.equal(git('show', ':draft'), 'staged')
+  assert.equal(readFileSync(file, 'utf8'), 'unstaged')
+  assert.equal(await pushTarget(cwd, branch), null)
+  git('switch', '-q', 'main')
+  commit('local default branch change')
+  assert.equal(await pushTarget(cwd, 'main'), null)
+  assert.equal(await pushTarget(cwd, branch), null)
+})
+
+test('Push respects the configured push remote and rejects a changed destination even with identical tips', async () => {
+  const { cwd, git } = commitProject()
+  git('commit', '--allow-empty', '-qm', 'initial')
+  for (const name of ['origin', 'fork']) {
+    const dir = mkdtempSync(join(home, `${name}-`))
+    git('init', '--bare', '-q', '-b', 'main', dir)
+    git('remote', 'add', name, dir)
+    git('push', '-q', name, 'main')
+  }
+  git('switch', '-qc', 'topic')
+  git('commit', '--allow-empty', '-qm', 'local')
+  git('config', 'branch.topic.remote', 'origin')
+  git('config', 'branch.topic.pushRemote', 'fork')
+  const target = await pushTarget(cwd, 'topic')
+  assert.equal(target.remote, 'fork')
+  const fork = git('remote', 'get-url', 'fork')
+  assert.ok(!JSON.stringify(target).includes(fork))
+  git('remote', 'set-url', 'fork', git('remote', 'get-url', 'origin'))
+  await assert.rejects(pushToRemote(cwd, target), /Refresh Git/)
+  assert.equal(git('ls-remote', 'origin', 'refs/heads/topic'), '')
+  git('remote', 'set-url', 'fork', fork)
+  await pushToRemote(cwd, target)
+  assert.equal(git('ls-remote', 'fork', 'refs/heads/topic'), `${target.head}\trefs/heads/topic`)
+  assert.equal(git('ls-remote', 'origin', 'refs/heads/topic'), '')
+})
+
+test('Push requires a known default and a single destination, and cannot overwrite a diverged remote branch', async () => {
+  const { cwd, git } = commitProject()
+  const remote = mkdtempSync(join(home, 'team-'))
+  git('init', '--bare', '-q', '-b', 'main', remote)
+  git('remote', 'add', 'origin', remote)
+  git('commit', '--allow-empty', '-qm', 'initial')
+  git('switch', '-qc', 'feature')
+  git('commit', '--allow-empty', '-qm', 'local change')
+  assert.equal(await pushTarget(cwd, 'feature'), null)
+  git('push', '-q', 'origin', 'main')
+  const target = await pushTarget(cwd, 'feature')
+  git('switch', '-qc', 'other', 'main')
+  git('commit', '--allow-empty', '-qm', 'other contributor')
+  git('push', '-q', 'origin', 'other:refs/heads/feature')
+  git('switch', '-q', 'feature')
+  await assert.rejects(pushToRemote(cwd, target), /Refresh Git/)
+  const diverged = await pushTarget(cwd, 'feature')
+  await assert.rejects(pushToRemote(cwd, diverged), /Could not push/)
+  assert.equal(git('ls-remote', 'origin', 'refs/heads/feature'), `${git('rev-parse', 'other')}\trefs/heads/feature`)
+  git('remote', 'set-url', '--add', '--push', 'origin', remote)
+  git('remote', 'set-url', '--add', '--push', 'origin', join(home, 'another'))
+  assert.equal(await pushTarget(cwd, 'feature'), null)
 })
 
 test('GitHub links use the selected worktree and distinguish no PR from a failed lookup', async t => {
@@ -229,7 +320,7 @@ test('GitHub links use the selected worktree and distinguish no PR from a failed
 })
 
 // Use a real bare remote for ls-remote and push. Only its displayed URL is stubbed.
-function prProject(t) {
+function prProject(t, fetchUrl = 'git@github.com:example/pine.git', pushUrl = fetchUrl) {
   const root = mkdtempSync(join(home, 'pr-'))
   const origin = join(root, 'origin.git')
   const base = 'release/v1'
@@ -255,7 +346,7 @@ function prProject(t) {
   }
   writeFileSync(join(root, 'git'), `#!/bin/sh
     if [ "$3 $4" = 'remote get-url' ]; then
-      printf '%s\\n' 'git@github.com:example/pine.git'
+      if [ "$5" = '--push' ]; then printf '%s\\n' '${pushUrl}'; else printf '%s\\n' '${fetchUrl}'; fi
       exit 0
     fi
     PATH="$PINE_TEST_PATH" exec git "$@"
@@ -315,6 +406,54 @@ test('CLI creation checks commits, push consent and checkout identity, and publi
     'pr', 'create', '--repo', 'github.com/example/pine', '--base', base, '--head', branch,
     '--title', input.title, '--body', input.description, '',
   ])
+})
+
+test('PR creation and standalone Push accept GitHub transfers only when both repository IDs match', async t => {
+  const { root, git, branch, base, baseOid, commit } = prProject(t, 'https://github.com/team/pine.git', 'git@github.com:old/pine.git')
+  git('switch', '-qc', branch)
+  const head = commit('first')
+  const repo = { url: 'https://github.com/team/pine', defaultBranchRef: { name: base, target: { oid: baseOid } }, ref: null }
+  const reply = () => writeFileSync(join(root, 'response'), JSON.stringify({ data: { repository: repo } }) + '\n')
+  reply()
+  writeFileSync(join(root, 'gh'), `#!/bin/sh
+    case "$1 $2" in
+      'api graphql') IFS= read -r data < response && printf '%s' "$data" ;;
+      'api --hostname')
+        case "$4" in
+          repos/team/pine) printf '%s' '{"id":42}' ;;
+          repos/old/pine) IFS= read -r data < old-id && printf '%s' "$data" ;;
+          *) exit 1 ;;
+        esac ;;
+      'pr create') printf '%s' "$@" >> created ;;
+      *) exit 1 ;;
+    esac
+  `, { mode: 0o755 })
+  const target = await pullRequest({ root, branch })
+  const input = { target, title: 'Publish my change', description: '' }
+  for (const old of [{ id: 43 }, {}]) {
+    writeFileSync(join(root, 'old-id'), JSON.stringify(old) + '\n')
+    assert.equal(await pushTarget(root, branch), null)
+    await assert.rejects(publishPullRequest(root, input), /No matching GitHub/)
+    assert.equal(git('ls-remote', 'origin', `refs/heads/${branch}`), '')
+  }
+  writeFileSync(join(root, 'old-id'), '{"id":42}\n')
+  await publishPullRequest(root, input)
+  const created = readFileSync(join(root, 'created'), 'utf8')
+  assert.match(created, /github.com\/team\/pine/)
+  assert.equal(await pushTarget(root, branch), null)
+  repo.ref = { target: { oid: head }, associatedPullRequests: { nodes: [
+    { state: 'OPEN', title: input.title, number: 38, url: `${repo.url}/pull/38` },
+  ] } }
+  reply()
+  commit('follow-up')
+  const latest = commit('resolve conflict')
+  assert.equal((await pullRequest({ root, branch })).number, 38)
+  const push = await pushTarget(root, branch)
+  assert.equal(push.count, 2)
+  await pushToRemote(root, push)
+  assert.equal(git('ls-remote', 'origin', `refs/heads/${branch}`), `${latest}\trefs/heads/${branch}`)
+  assert.equal(await pushTarget(root, branch), null)
+  assert.equal(readFileSync(join(root, 'created'), 'utf8'), created) // No second PR.
 })
 
 function hideGitHubCli(t) {

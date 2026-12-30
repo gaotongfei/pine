@@ -11,6 +11,7 @@ import { agentDir, chatDir, sessionsDir } from './paths.js'
 import { askUserPrompts, chatSystemPrompt, commitSystemPrompt, nextStepSystemPrompt, pullRequestSystemPrompt, titleSystemPrompt } from './prompts.js'
 import { publishPullRequest, pullRequest, pullRequestChanges } from './pullRequests.js'
 import { createQuestions } from './questions.js'
+import { pushTarget, pushToRemote } from './remotes.js'
 import { ai, pi, sdkArgs } from './sdk.js'
 import { webTools } from './web.js'
 
@@ -269,6 +270,15 @@ export async function generateCommitMessage({ id, target, model }: API['generate
   } finally {
     await runtime.dispose()
   }
+}
+
+export async function pushStatus({ id, branch }: API['pushStatus'][0]) {
+  const { cwd } = codingTask(id)
+  return pushTarget(cwd, branch).catch(() => null)
+}
+
+export async function pushBranch({ id, target }: API['pushBranch'][0]) {
+  await pushToRemote(codingTask(id).cwd, target)
 }
 
 // New tasks and chats can show existing PRs, but only a stored coding task

@@ -1,19 +1,7 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type { API, PullRequestAction, PullRequestTarget } from '../shared/protocol.js'
 import { git, partialGitOutput } from './git.js'
 import { openWebLink } from './links.js'
-
-const run = promisify(execFile)
-async function gh(cwd: string, args: string[], timeout: number) {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env, GH_REPO: undefined, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1',
-  }
-  // Dock launches omit Homebrew. Search it last without changing the agent's PATH.
-  if (process.platform === 'darwin') env.PATH = `${env.PATH || '/usr/bin:/bin'}:/opt/homebrew/bin:/usr/local/bin`
-  const { stdout } = await run('gh', args, { cwd, timeout, maxBuffer: 64 * 1024, env })
-  return stdout
-}
+import { ensureCommit, gh, githubRemote, githubRepo, oid, pushCommit, remoteTips } from './remotes.js'
 
 // Ask for the exact head ref, not unrelated PRs from forks with the same branch name.
 const pullQuery = `query($owner: String!, $name: String!, $ref: String!) {
@@ -38,24 +26,7 @@ export async function openPullRequest(url: string) {
   await openWebLink(url)
 }
 
-function githubRepo(url: string) {
-  return /^(?:https:\/\/(?:[^/\s@]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w-]+\/(?!\.{1,2}$)[\w.-]+)$/i.exec(url.replace(/\/$/, ''))?.[1]
-}
-
-// Match the URL for the operation: fetch and push can use different repos,
-// and gh may have selected an upstream instead of the user's fork.
-async function githubRemote(root: string, match?: { repository: string; push?: boolean }) {
-  const names = (await git(root, 'remote')).trim().split('\n').filter(Boolean)
-  const candidates = match || names.length === 1 ? names : names.filter(name => name === 'origin')
-  for (const name of candidates) {
-    const urls = await git(root, 'remote', 'get-url', ...(match?.push ? ['--push'] : []), '--all', '--', name)
-    const repository = githubRepo(urls.trimEnd().replace(/\.git\/?$/, ''))
-    if (repository && (!match || repository.toLowerCase() === match.repository.toLowerCase())) return { name, repository }
-  }
-}
-
 type Checkout = API['pullRequest'][0]
-const oid = /^[0-9a-f]{40}$/
 
 async function target({ root, branch }: Checkout, repository: string | undefined, base: string, baseOid: string,
   remoteHead: string | null, browser: boolean): Promise<PullRequestTarget | null> {
@@ -63,16 +34,7 @@ async function target({ root, branch }: Checkout, repository: string | undefined
   const [current, commit] = await Promise.all([git(root, 'branch', '--show-current'), git(root, 'rev-parse', '--verify', 'HEAD')])
   const head = commit.trim()
   if (current.trim() !== branch || head === baseOid) return null
-  // Both GraphQL and ls-remote can report a tip newer than our last fetch.
-  // Fetch only its history, without moving refs or replacing the user's FETCH_HEAD.
-  try { await git(root, 'cat-file', '-e', baseOid) }
-  catch (error) {
-    if ((error as { code?: number }).code !== 1) throw error
-    const remote = await githubRemote(root, { repository })
-    if (!remote) return null
-    await git(root, 'fetch', '--no-tags', '--no-prune', '--no-recurse-submodules', '--no-write-fetch-head',
-      '--refmap=', '--', remote.name, baseOid)
-  }
+  await ensureCommit(root, baseOid, async () => (await githubRemote(root, { repository }))?.name)
   // A behind-only branch has no commits to propose. Require a known common history.
   const ancestor = await git(root, 'merge-base', baseOid, head)
   if (ancestor.trim() === head) return null
@@ -82,15 +44,8 @@ async function target({ root, branch }: Checkout, repository: string | undefined
 async function browserTarget(checkout: Checkout) {
   const remote = await githubRemote(checkout.root)
   if (!remote) return null
-  const ref = `refs/heads/${checkout.branch}`
-  const refs = await git(checkout.root, 'ls-remote', '--symref', '--', remote.name, 'HEAD', ref)
-  const base = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(refs)?.[1]
-  const tips = new Map(refs.trimEnd().split('\n').map(line => {
-    const [hash, name] = line.split('\t')
-    return [name, hash]
-  }))
-  const baseOid = tips.get('HEAD')
-  return base && baseOid ? target(checkout, remote.repository, base, baseOid, tips.get(ref) ?? null, true) : null
+  const tips = await remoteTips(checkout.root, remote.name, checkout.branch)
+  return tips ? target(checkout, remote.repository, tips.base, tips.baseOid, tips.remoteHead, true) : null
 }
 
 export async function pullRequest(checkout: Checkout, canCreate = true): Promise<PullRequestAction | null> {
@@ -153,9 +108,7 @@ export async function publishPullRequest(root: string, input: API['createPullReq
   if (!pushed) {
     const remote = await githubRemote(root, { repository, push: true })
     if (!remote) throw new Error(`No matching GitHub push remote for ${repository}.`)
-    // Push exactly the approved commit, never the index, a moving HEAD, or extra tags.
-    await git(root, 'push', '--no-follow-tags', '--recurse-submodules=no', '--', remote.name, `${head}:refs/heads/${branch}`)
-      .catch(() => { throw new Error(`Could not push ${branch}. Check Git access and whether the remote branch has changed.`) })
+    await pushCommit(root, remote.name, branch, head)
   }
   if (browser) {
     const compare = `${encodeURIComponent(base)}...${encodeURIComponent(branch)}`

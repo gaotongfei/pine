@@ -10,9 +10,9 @@ import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
 import { FindInSession } from './FindInSession'
-import { QuickCommitDialog } from './GitDialog'
+import { CommitDialog } from './GitDialog'
 import { GitPanel } from './GitPanel'
-import { PullRequestButton, PullRequestDialog } from './PullRequest'
+import { PullRequestDialog, RemoteActions } from './PullRequest'
 import { archiveSession, readWorktreeChoice, sidebarHistory, type ArchiveWorktree } from './sessionArchive'
 import { ArchiveDialog, RemoveProjectDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
@@ -168,12 +168,12 @@ function App() {
           {isProjectChat(task.id) && <span className="chat-tag">Chat</span>}
         </div>
         {repo && <div className="header-actions">
-          {coding && repo.changes.length > 0 && repo.branch !== 'Detached HEAD' && <button className="quick-commit"
-            title="Quick Commit" aria-label="Quick Commit" aria-haspopup="dialog" onClick={() => setDialog('commit')}>
-            <GitCommitHorizontal/><span>Quick Commit</span>
+          {coding && repo.changes.length > 0 && repo.branch !== 'Detached HEAD' && <button className="commit-button"
+            title="Commit" aria-label="Commit" aria-haspopup="dialog" onClick={() => setDialog('commit')}>
+            <GitCommitHorizontal/><span>Commit</span>
           </button>}
-          {repo.branches.includes(repo.branch) && <PullRequestButton key={`${repo.root}:${repo.branch}`} repo={repo}
-            taskId={coding ? task.id : undefined} onCreate={pr => setDialog({ pr })} onError={setError}/>}
+          {repo.branches.includes(repo.branch) && <RemoteActions key={`${repo.root}:${repo.branch}`} repo={repo}
+            taskId={coding ? task.id : undefined} onCreate={pr => setDialog({ pr })} onError={setError} refresh={refresh}/>}
           <button className={'pick ' + (panel === 'git' ? 'selected' : '')}
             title="Branches and worktrees" onClick={() => togglePanel('git')}><GitBranch/><span className="truncate">{repo.branch}</span></button>
           <button className={'icon changes ' + (filesOpen ? 'selected' : '')}
@@ -215,7 +215,7 @@ function App() {
           removed={removed}/>}
       </div>
     </main>
-    {dialog === 'commit' && <QuickCommitDialog id={task.id} model={pine.model} close={() => setDialog(undefined)} refresh={refresh}/>}
+    {dialog === 'commit' && <CommitDialog id={task.id} model={pine.model} close={() => setDialog(undefined)} refresh={refresh}/>}
     {typeof dialog === 'object' && 'pr' in dialog && <PullRequestDialog target={dialog.pr} id={task.id} model={pine.model}
       dirty={!!repo?.changes.length} close={() => setDialog(undefined)} refresh={refresh}/>}
     {dialog === 'settings' && <Settings pine={pine} close={() => setDialog(undefined)}/>}

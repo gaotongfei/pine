@@ -53,7 +53,7 @@ export function GitDialog({ label, action, generate, hint, submit, children, clo
   </Dialog>
 }
 
-export function QuickCommitDialog({ id, model, close, refresh }: GitDialogProps) {
+export function CommitDialog({ id, model, close, refresh }: GitDialogProps) {
   const [preview, setPreview] = useState<API['previewCommit'][1]>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -65,7 +65,7 @@ export function QuickCommitDialog({ id, model, close, refresh }: GitDialogProps)
     return () => { stale = true }
   }, [id])
   const target = preview?.target
-  return <GitDialog label="Quick Commit" action="Commit" close={close} refresh={refresh}
+  return <GitDialog label="Commit" action="Commit" close={close} refresh={refresh}
     hint={model && `Use ${model.name} to draft a Conventional Commits subject from the changes listed here`}
     generate={target && model ? async () => setMessage(await request('generateCommitMessage', { id, target, model: model.key })) : undefined}
     submit={target && message.trim() ? () => request('quickCommit', { id, target, message }) : undefined}>

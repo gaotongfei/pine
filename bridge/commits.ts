@@ -14,7 +14,7 @@ async function withIndex<T>(cwd: string, commit: boolean, run: (command: Command
   const root = (await git(cwd, 'rev-parse', '--show-toplevel')).replace(/\n$/, '')
   const dir = (await git(root, 'rev-parse', '--absolute-git-dir')).replace(/\n$/, '')
   if (['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer']
-    .some(name => existsSync(join(dir, name)))) throw new Error('Finish the current Git operation before using Quick Commit.')
+    .some(name => existsSync(join(dir, name)))) throw new Error('Finish the current Git operation before committing.')
   const original = join(dir, 'index')
   const temp = commit ? undefined : await mkdtemp(join(tmpdir(), 'pine-commit-'))
   const index = temp ? join(temp, 'index') : original + '.lock'
@@ -62,7 +62,7 @@ async function snapshot(command: Command, expected?: CommitTarget) {
   const list = () => command('diff', '--cached', '--name-status', '-z', '--no-renames', '--ignore-submodules=none', '--no-ext-diff', '--')
   let raw = await list()
   const staged = !!raw
-  const changed = new Error('The branch, files, or staging changed. Reopen Quick Commit to review the latest changes.')
+  const changed = new Error('The branch, files, or staging changed. Reopen the Commit dialog to review the latest changes.')
   if (expected && (branch !== expected.branch || head !== expected.head || staged !== expected.staged)) throw changed
   if (!staged) {
     await command('add', '--all', '--')

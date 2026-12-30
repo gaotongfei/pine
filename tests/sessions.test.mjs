@@ -145,7 +145,7 @@ writeFileSync(join(agent, 'settings.json'), JSON.stringify({
 const { pi } = await import('../bridge-dist/bridge/sdk.js')
 const {
   prompt, answer, history, list, stop, catalog, runningFolders, previewFile, openHtmlFile, revealFile, shutdown,
-  lookupPullRequest, generatePullRequest, createPullRequest, previewCommit, generateCommitMessage, quickCommit,
+  lookupPullRequest, generatePullRequest, createPullRequest, previewCommit, generateCommitMessage, quickCommit, pushStatus, pushBranch,
 } = await import('../bridge-dist/bridge/sessions.js')
 const { prepareTaskWorktree, projects, repository } = await import('../bridge-dist/bridge/git.js')
 function input(cwd, text) {
@@ -430,7 +430,7 @@ function gitProject() {
   return { cwd, folder }
 }
 
-test('Quick Commit drafts from staged content only and commits the edited subject without touching unstaged work', async () => {
+test('Commit drafts from staged content only and commits the edited subject without touching unstaged work', async () => {
   const { cwd, folder } = gitProject()
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   git('config', 'user.name', 'Pine')
@@ -458,6 +458,8 @@ test('Quick Commit drafts from staged content only and commits the edited subjec
   const chat = { ...input(folder, 'read only'), id: 'pine-ask-' + randomUUID() }
   await prompt(chat, () => {})
   for (const id of [chat.id, input(folder, 'unstarted').id]) {
+    await assert.rejects(pushStatus({ id, branch: 'feature' }), /coding task/)
+    await assert.rejects(pushBranch({ id, target: {} }), /coding task/)
     await assert.rejects(previewCommit({ id }), /coding task/)
     await assert.rejects(generateCommitMessage({ id, target, model }), /coding task/)
     await assert.rejects(quickCommit({ id, target, message: draft }), /coding task/)

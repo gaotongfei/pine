@@ -42,6 +42,7 @@ async function main() {
     prompt: input => sessions.prompt(input, (event: Update) => send(event)),
     answer: sessions.answer, stop: sessions.stop, git: git.repository, patch: git.patch,
     previewCommit: sessions.previewCommit, generateCommitMessage: sessions.generateCommitMessage, quickCommit: sessions.quickCommit,
+    pushStatus: sessions.pushStatus, pushBranch: sessions.pushBranch,
     pullRequest: sessions.lookupPullRequest, openPullRequest,
     generatePullRequest: sessions.generatePullRequest, createPullRequest: sessions.createPullRequest,
     manage: input => git.manage(input, sessions.runningFolders),

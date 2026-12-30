@@ -151,6 +151,14 @@ export interface CommitTarget {
   staged: boolean
 }
 
+export interface PushTarget {
+  remote: string
+  branch: string
+  head: string
+  count: number
+  revision: string // Pins the remote destination and comparison without exposing its URL.
+}
+
 export interface PullRequestTarget {
   status: 'Create'
   repository: string // GitHub owner/name, never a Git remote URL.
@@ -202,6 +210,8 @@ export interface API {
   previewCommit: [{ id: string }, { target: CommitTarget; files: Change[] }]
   generateCommitMessage: [{ id: string; target: CommitTarget; model: string }, string]
   quickCommit: [{ id: string; target: CommitTarget; message: string }, void]
+  pushStatus: [{ id: string; branch: string }, PushTarget | null]
+  pushBranch: [{ id: string; target: PushTarget }, void]
   pullRequest: [Pick<Repository, 'root' | 'branch'> & { taskId?: string }, PullRequestAction | null]
   openPullRequest: [string, void]
   generatePullRequest: [{ id: string; target: PullRequestTarget; model: string }, PullRequestText]
