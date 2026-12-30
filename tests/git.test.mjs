@@ -152,6 +152,41 @@ test('Commit previews without staging and commits all new, edited and deleted fi
   assert.equal(git('log', '-1', '--format=%s'), 'chore: initialize')
 })
 
+test('Commit installs the updated index when Git is interrupted during post-commit', async () => {
+  const { cwd, git } = commitProject()
+  mkdirSync(join(cwd, '.git/hooks'), { recursive: true })
+  // Send the same signal as the bridge timeout after Git advances HEAD, without waiting 20 seconds.
+  writeFileSync(join(cwd, '.git/hooks/post-commit'), '#!/bin/sh\nkill -TERM "$PPID"\n', { mode: 0o755 })
+  for (const text of ['initial', 'updated']) {
+    writeFileSync(join(cwd, 'file'), text)
+    const { target } = await commitPreview(cwd)
+    assert.equal(target.staged, false)
+    await commitSnapshot(cwd, target, `fix: ${text}`)
+    assert.equal(git('log', '-1', '--format=%P'), target.head ?? '')
+    assert.equal(git('rev-parse', 'HEAD^{tree}'), target.tree)
+    assert.equal(git('show', ':file'), text)
+    assert.equal(git('status', '--porcelain'), '')
+    await assert.rejects(commitPreview(cwd), /no changes/)
+  }
+})
+
+test('Commit does not install the private index if a failed hook moved HEAD to an unrelated tree', async () => {
+  const { cwd, git } = commitProject()
+  git('commit', '--allow-empty', '-qm', 'initial')
+  const other = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unrelated')
+  writeFileSync(join(cwd, 'file'), 'pending')
+  const { target } = await commitPreview(cwd)
+  mkdirSync(join(cwd, '.git/hooks'), { recursive: true })
+  writeFileSync(join(cwd, '.git/hooks/pre-commit'), `#!/bin/sh
+git update-ref HEAD ${other}
+echo 'hook rejected commit' >&2
+exit 1
+`, { mode: 0o755 })
+  await assert.rejects(commitSnapshot(cwd, target, 'fix: update'), /hook rejected commit/)
+  assert.equal(git('rev-parse', 'HEAD'), other)
+  assert.equal(git('status', '--porcelain'), '?? file')
+})
+
 test('Commit rejects stale contents, changed staging, another index lock and failing hooks without losing changes', async () => {
   const { cwd, git } = commitProject()
   git('commit', '--allow-empty', '-qm', 'initial')

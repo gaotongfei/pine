@@ -8,8 +8,8 @@ import { git, gitWithEnv, partialGitOutput } from './git.js'
 type Command = (...args: string[]) => Promise<string>
 
 // Review and generation use a private index and object store. On submit, use
-// Git's exclusive index lock as the alternate index, installing it only after
-// `git commit` (including the repository's normal hooks) succeeds.
+// Git's exclusive index lock as the alternate index, installing it only once
+// we know Git created the commit.
 async function withIndex<T>(cwd: string, commit: boolean, run: (command: Command) => Promise<T>) {
   const root = (await git(cwd, 'rev-parse', '--show-toplevel')).replace(/\n$/, '')
   const dir = (await git(root, 'rev-parse', '--absolute-git-dir')).replace(/\n$/, '')
@@ -93,13 +93,24 @@ export async function commitChanges(cwd: string, target: CommitTarget) {
   })
 }
 
+// Git advances HEAD before running post-commit, so a timeout can follow a successful commit.
+async function commitCompleted(command: Command, target: CommitTarget) {
+  if ((await command('branch', '--show-current')).trim() !== target.branch) return false
+  const tip = await command('log', '-1', '--no-show-signature', '--format=%H%n%P%n%T', 'HEAD', '--')
+  const [head, parents, tree] = tip.trim().split('\n')
+  if (head === target.head || parents !== (target.head ?? '')) return false
+  // A pre-commit hook may have formatted files in the private index.
+  return tree === target.tree || tree === (await command('write-tree')).trim()
+}
+
 export async function commitSnapshot(cwd: string, target: CommitTarget, message: string) {
   if (!target) throw new Error('Review the changes first.')
   const subject = message.trim()
   if (!subject || /[\r\n\0]/.test(subject)) throw new Error('Enter a single-line commit message.')
   await withIndex(cwd, true, async command => {
     await snapshot(command, target)
-    await command('commit', '--quiet', '-m', subject).catch(error => {
+    await command('commit', '--quiet', '-m', subject).catch(async error => {
+      if (await commitCompleted(command, target).catch(() => false)) return
       throw new Error(error.stderr?.trim() || 'Git could not create the commit. Check your Git settings and commit hooks.')
     })
   })
