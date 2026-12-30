@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type RefObject } from 'react'
 import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle, MessageCircleQuestionMark, Terminal } from 'lucide-react'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -51,7 +51,7 @@ const Message = memo(function Message({ line, running }: { line: Line; running?:
     if (line.clarification) {
       const { question, answer } = line.clarification
       return <>
-        <div className="answer clarified"><MessageCircleQuestionMark/>{question}</div>
+        <div className="answer clarified" data-message-text={answer !== null || undefined}><MessageCircleQuestionMark/>{question}</div>
         {answer === null ? <div className="note">Skipped</div> : <Message line={{ role: 'user', text: answer }}/>}
       </>
     }
@@ -71,11 +71,11 @@ const Message = memo(function Message({ line, running }: { line: Line; running?:
   }
   if (line.role === 'user') return <div className="user-message">
     <CopyText text={line.text}/>
-    <div>{line.images?.map((src, i) => <img key={i} src={src} alt="Attachment"/>)}{line.text}</div>
+    <div data-message-text>{line.images?.map((src, i) => <img key={i} src={src} alt="Attachment"/>)}{line.text}</div>
   </div>
   return <div className="answer">
     <PineMark size={19}/>
-    <div className="markdown">
+    <div className="markdown" data-message-text>
       <Markdown remarkPlugins={[remarkGfm]} urlTransform={linkTransform} components={{
         // Never navigate the privileged webview or load remote tracking images.
         a: MarkdownLink,
@@ -116,14 +116,15 @@ const Messages = memo(function Messages({ lines, running }: { lines: Line[]; run
     : <Message key={i} line={group}/>)
 })
 
-export function Transcript({ task, openFile }: { task: Task; openFile: (href: string) => void }) {
+export function Transcript({ task, openFile, scroll, finding }: {
+  task: Task; openFile: (href: string) => void; scroll: RefObject<HTMLDivElement | null>; finding: boolean
+}) {
   const project = useMemo(() => task.cwd ? { id: task.id, cwd: task.cwd, open: openFile } : null, [task.id, task.cwd, openFile])
-  const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const lastWidth = useRef(0)
   function followLatest() {
     const body = scroll.current!
-    if (follow.current) body.scrollTop = body.scrollHeight
+    if (!finding && follow.current) body.scrollTop = body.scrollHeight
   }
   useLayoutEffect(followLatest, [task.lines, task.partial, task.running, task.queue, task.question?.requestId])
   useLayoutEffect(() => {
@@ -134,7 +135,7 @@ export function Transcript({ task, openFile }: { task: Task; openFile: (href: st
     })
     observer.observe(body)
     return () => observer.disconnect()
-  }, [])
+  }, [finding])
   return <div className="transcript" ref={scroll} onScroll={e => {
     const node = e.currentTarget
     // Rewrapping can fire a scroll event before the resize observer runs.

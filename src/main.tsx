@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
@@ -9,6 +9,7 @@ import { ConnectAccount } from './Accounts'
 import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
+import { FindInSession } from './FindInSession'
 import { GitPanel, PullRequestLink } from './GitPanel'
 import { archiveSession, readWorktreeChoice, sidebarHistory, type ArchiveWorktree } from './sessionArchive'
 import { ArchiveDialog, RemoveProjectDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
@@ -24,6 +25,9 @@ function App() {
   const { task, sessions, newTask, setError, projectOf, runtime } = pine
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
+  const [finding, setFinding] = useState(false)
+  const findInput = useRef<HTMLInputElement>(null)
+  const transcript = useRef<HTMLDivElement>(null)
   const [dialog, setDialog] = useState<DialogName | 'connect' | { task: Task; tree: ArchiveWorktree }>()
   const [panel, showPanel] = useState<'changes' | 'file' | 'git'>()
   const [file, setFile] = useState<API['previewFile'][0]>()
@@ -46,6 +50,7 @@ function App() {
   const pendingArchive = typeof dialog === 'object' && 'tree' in dialog ? dialog : undefined
   const inFolder = running.filter(t => t.cwd === cwd).length
 
+  useEffect(() => { setFinding(false) }, [task.id])
   useEffect(() => {
     setGit(undefined)
     showPanel(undefined)
@@ -118,12 +123,19 @@ function App() {
     const key = (e: KeyboardEvent) => {
       if (dialog || e.defaultPrevented || e.isComposing) return
       if (e.key === 'Escape') {
-        if (panel) showPanel(undefined)
+        if (finding) { e.preventDefault(); setFinding(false) }
+        else if (panel) showPanel(undefined)
         else if (task.running) pine.stop()
         return
       }
       if (!e.metaKey && !e.ctrlKey) return
       switch (e.key.toLowerCase()) {
+        case 'f':
+          if (e.altKey || e.shiftKey) return
+          setFinding(true)
+          findInput.current?.focus()
+          findInput.current?.select()
+          break
         case 'k': setDialog('search'); break
         case 'n': newTask(null); break
         case 'o': void pick(); break
@@ -169,6 +181,7 @@ function App() {
       </div>}
       <div className="work-area">
         <section className={'chat ' + (isDraft(task) ? 'empty' : '')}>
+          {finding && <FindInSession task={task} transcript={transcript} input={findInput} close={() => setFinding(false)}/>}
           {isDraft(task) ? <div className="intro">
             <div className="art"><PineMark size={52}/></div>
             {runtime.status && !runtime.status.version ? <>
@@ -185,8 +198,8 @@ function App() {
               {hasAccount ? <button className="btn solid" onClick={() => setDialog('settings')}>Manage accounts</button> :
                 <button className="btn solid" disabled={!canConnect} onClick={connectAccount}>Choose provider</button>}
             </> : <h1>{cwd && !isProjectChat(task.id) ? 'What should we work on?' : 'What can I help with?'}</h1>}
-          </div> : <Transcript key={task.id} task={task} openFile={openFile}/>}
-          <Composer pine={pine} repo={repo} folders={folders} pick={() => pick(true)} connectAccount={connectAccount}/>
+          </div> : <Transcript key={task.id} task={task} openFile={openFile} scroll={transcript} finding={finding}/>}
+          <Composer pine={pine} repo={repo} folders={folders} pick={() => pick(true)} connectAccount={connectAccount} finding={finding}/>
         </section>
         {panel && cwd && (repo || panel === 'file') && <GitPanel key={filesOpen ? task.id : 'git'} cwd={cwd} repo={repo}
           view={panel} select={showPanel} file={file?.id === task.id ? file : undefined}

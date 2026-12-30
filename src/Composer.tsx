@@ -64,7 +64,7 @@ function PendingMessages({ messages, steering }: { messages: string[]; steering?
   </div>
 }
 
-function QuestionCard({ pine, question }: { pine: Pine; question: NonNullable<Pine['task']['question']> }) {
+function QuestionCard({ pine, question, autoFocus }: { pine: Pine; question: NonNullable<Pine['task']['question']>; autoFocus: boolean }) {
   const { answer, stop, update, task } = pine
   const { text, options, draft = '', sending, error } = question
   const stopping = task.running === 'Stopping'
@@ -90,7 +90,7 @@ function QuestionCard({ pine, question }: { pine: Pine; question: NonNullable<Pi
             title="Send this answer" onClick={() => answer(option)}>{option}</button>)}
         </div>}
       </div>
-      <textarea ref={input} rows={2} autoFocus aria-label="Your answer" aria-describedby="question-text" disabled={disabled}
+      <textarea ref={input} rows={2} autoFocus={autoFocus} aria-label="Your answer" aria-describedby="question-text" disabled={disabled}
         placeholder={options.length ? 'Or type your own answer…' : 'Type your answer…'}
         value={draft} onChange={e => update({ question: { ...question, draft: e.target.value } })}
         onKeyDown={e => {
@@ -109,8 +109,8 @@ function QuestionCard({ pine, question }: { pine: Pine; question: NonNullable<Pi
   </div>
 }
 
-export function Composer({ pine, repo, folders, pick, connectAccount }: {
-  pine: Pine; repo?: Repository | null; folders: string[]; pick: () => void; connectAccount: () => void
+export function Composer({ pine, repo, folders, pick, connectAccount, finding }: {
+  pine: Pine; repo?: Repository | null; folders: string[]; pick: () => void; connectAccount: () => void; finding: boolean
 }) {
   const { task, models, model, level, update, send, stop, setError } = pine
   const files = task.files ?? []
@@ -167,7 +167,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
   }, [task.question?.requestId])
   useEffect(() => {
     closeMenu()
-    if (!task.loading) input.current?.focus()
+    if (!finding && !task.loading) input.current?.focus()
   }, [task.id, task.loading, task.question?.requestId])
   useEffect(() => {
     if (!task.running && menu === 'send') closeMenu()
@@ -254,7 +254,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount }: {
     input.current?.focus()
   }
 
-  if (task.question) return <QuestionCard key={task.question.requestId} pine={pine} question={task.question}/>
+  if (task.question) return <QuestionCard key={task.question.requestId} pine={pine} question={task.question} autoFocus={!finding}/>
   return <div className={'composer-wrap ' + (dragging ? 'dragging' : '')}>
     <div className="queued" aria-live="polite">
       {task.queue && <>
