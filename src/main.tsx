@@ -218,7 +218,7 @@ function App() {
         </section>
         {side && <ResizablePanel panel="side-chat">
           <div className="panel-header"><MessageCircle className="mint"/><strong>Side chat</strong>
-            <span className="chat-tag">{cwd ? 'Read only' : 'No local files'}</span>
+            {!cwd && <span className="chat-tag">No local files</span>}
             <span className="push"/><Close onClick={() => showPanel(undefined)}/>
           </div>
           <blockquote className="side-quote">{side.task.side?.text}</blockquote>
