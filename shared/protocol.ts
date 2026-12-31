@@ -6,6 +6,7 @@ export type Folder = string | null
 export const pineSessionKind = (id: string) => /^pine-(chat|ask|task)-[\da-f-]{36}$/.exec(id)?.[1]
 // Keep the original Ask prefix so saved project chats stay read-only across reloads.
 export const isProjectChat = (id: string) => pineSessionKind(id) === 'ask'
+export const isSideChat = (id: string) => /^pine-side-[\da-f-]{36}$/.test(id)
 
 export interface FileRequest { id: string; href: string }
 
@@ -17,11 +18,25 @@ export type FilePreview = { path: string; unavailable: string } | {
   lines: string[]
 }
 
+export interface MessageSource {
+  messageId?: string // Pi session entry ID, assigned on message_end.
+  streamId?: string // Identifies a reply selected before Pi assigned its entry ID.
+}
+
+export interface SideAnchor extends MessageSource {
+  parentId: string
+  message: number // Display ordinal, also used by older saved anchors without IDs.
+  role: 'user' | 'assistant'
+  start: number // UTF-16 offset in the rendered message, not the Markdown source.
+  text: string
+}
+
 export interface Thread {
   id: string
   cwd: Folder
   title: string
   updated: number
+  side?: SideAnchor
 }
 
 export interface Model {
@@ -75,7 +90,7 @@ export interface Question {
 }
 
 export type Line =
-  | { role: 'user' | 'assistant' | 'note'; text: string; images?: string[]; timestamp?: number }
+  | (MessageSource & { role: 'user' | 'assistant' | 'note'; text: string; images?: string[]; timestamp?: number })
   | {
       role: 'tool'; callId: string; name: string; args: string; output?: string; diff?: string; failed?: boolean
       clarification?: { question: string; answer: string | null }
@@ -100,6 +115,7 @@ export interface Prompt {
   id: string
   cwd: Folder
   mode?: SendMode
+  side?: SideAnchor & { prefix: string } // Rendered text before the selection, even if the reply is still streaming.
   newWorktree?: boolean // First send only; cwd is the source until the worktree update.
   text: string
   model: string
@@ -108,7 +124,7 @@ export interface Prompt {
 }
 
 export type Update = { id: string } & (
-  | { type: 'delta'; text: string }
+  | { type: 'delta'; text: string; streamId?: string }
   | { type: 'status'; text: string }
   | { type: 'title'; text: string }
   | { type: 'nextStep'; text: string; replyAt: number }

@@ -13,6 +13,7 @@ import { FindInSession } from './FindInSession'
 import { CommitDialog } from './GitDialog'
 import { GitPanel } from './GitPanel'
 import { PullRequestDialog, RemoteActions } from './PullRequest'
+import { ResizablePanel } from './ResizablePanel'
 import { archiveSession, readWorktreeChoice, sidebarHistory, type ArchiveWorktree } from './sessionArchive'
 import { ArchiveDialog, RemoveProjectDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
@@ -23,8 +24,9 @@ function App() {
   const [pinned, setPinned] = useState<string[]>(() => JSON.parse(localStorage.projects || '[]'))
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision(r => r + 1)
-  const pine = usePine(pinned, refresh)
-  const { task, sessions, newTask, setError, projectOf, runtime } = pine
+  const [panel, showPanel] = useState<'changes' | 'file' | 'git' | { side: string }>()
+  const pine = usePine(pinned, refresh, typeof panel === 'object' ? panel.side : undefined)
+  const { task, side, running, sessions, newTask, setError, projectOf, runtime } = pine
   const { cwd } = task
   const [sidebar, showSidebar] = useState(true)
   const [finding, setFinding] = useState(false)
@@ -32,7 +34,6 @@ function App() {
   const transcript = useRef<HTMLDivElement>(null)
   const [dialog, setDialog] = useState<DialogName | 'connect' | 'commit' | { task: Task; tree: ArchiveWorktree } | { pr: PullRequestTarget }>()
   const coding = isStartedCodingTask(task)
-  const [panel, showPanel] = useState<'changes' | 'file' | 'git'>()
   const [file, setFile] = useState<API['previewFile'][0]>()
   const openFile = useCallback((href: string) => {
     setFile({ id: task.id, href })
@@ -41,7 +42,6 @@ function App() {
   const filesOpen = panel === 'changes' || panel === 'file'
   const [git, setGit] = useState<{ cwd: string; repo: Repository | null }>()
   const repo = git?.cwd === cwd ? git.repo : undefined
-  const running = sessions.filter(t => t.running)
   const hasAccount = pine.catalog?.providers.some(p => p.status)
   const canConnect = pine.catalog && !runtime.fatal && !running.length && !runtime.changing && !runtime.login
   const connectAccount = () => setDialog(canConnect ? 'connect' : 'settings')
@@ -53,7 +53,10 @@ function App() {
   const pendingArchive = typeof dialog === 'object' && 'tree' in dialog ? dialog : undefined
   const inFolder = running.filter(t => t.cwd === cwd).length
 
-  useEffect(() => { setFinding(false) }, [task.id])
+  useEffect(() => {
+    setFinding(false)
+    showPanel(current => typeof current === 'object' ? undefined : current)
+  }, [task.id])
   useEffect(() => {
     setGit(undefined)
     showPanel(undefined)
@@ -206,10 +209,25 @@ function App() {
               {hasAccount ? <button className="btn solid" onClick={() => setDialog('settings')}>Manage accounts</button> :
                 <button className="btn solid" disabled={!canConnect} onClick={connectAccount}>Choose provider</button>}
             </> : <h1>{cwd && !isProjectChat(task.id) ? 'What should we work on?' : 'What can I help with?'}</h1>}
-          </div> : <Transcript key={task.id} task={task} openFile={openFile} scroll={transcript} finding={finding}/>}
+          </div> : <Transcript key={task.id} task={task} openFile={openFile} scroll={transcript} finding={finding}
+            activeSide={side?.task.id} openSide={target => {
+              const id = pine.openSide(target)
+              if (id) showPanel({ side: id })
+            }}/>}
           <Composer pine={pine} repo={repo} folders={folders} pick={() => pick(true)} connectAccount={connectAccount} finding={finding}/>
         </section>
-        {panel && cwd && (repo || panel === 'file') && <GitPanel key={filesOpen ? task.id : 'git'} cwd={cwd} repo={repo}
+        {side && <ResizablePanel panel="side-chat">
+          <div className="panel-header"><MessageCircle className="mint"/><strong>Side chat</strong>
+            <span className="chat-tag">{cwd ? 'Read only' : 'No local files'}</span>
+            <span className="push"/><Close onClick={() => showPanel(undefined)}/>
+          </div>
+          <blockquote className="side-quote">{side.task.side?.text}</blockquote>
+          <section className="chat" key={side.task.id} aria-label="Side chat">
+            <Transcript task={side.task} openFile={openFile}/>
+            <Composer pine={pine} side={side} connectAccount={connectAccount} finding={finding}/>
+          </section>
+        </ResizablePanel>}
+        {typeof panel === 'string' && cwd && (repo || panel === 'file') && <GitPanel key={filesOpen ? task.id : 'git'} cwd={cwd} repo={repo}
           view={panel} select={showPanel} file={file?.id === task.id ? file : undefined}
           refresh={refresh} close={() => showPanel(undefined)} open={path => project(path, false, 'local')}
           removed={removed}/>}

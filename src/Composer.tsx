@@ -6,7 +6,7 @@ import {
 import { isProjectChat, type Attachment, type Repository } from '../shared/protocol'
 import { Shortcut } from './common'
 import { defaultForDraft, readModelDefault, writeModelDefault } from './modelDefault'
-import { isDraft, nameOf, reason, type Pine, type Workspace } from './usePine'
+import { isDraft, nameOf, reason, type ChatControls, type Pine, type Workspace } from './usePine'
 
 const workspaces = [
   { mode: 'worktree', label: 'New worktree', Icon: GitFork, hint: 'Create a separate branch from HEAD on send' },
@@ -64,8 +64,11 @@ function PendingMessages({ messages, steering }: { messages: string[]; steering?
   </div>
 }
 
-function QuestionCard({ pine, question, autoFocus }: { pine: Pine; question: NonNullable<Pine['task']['question']>; autoFocus: boolean }) {
-  const { answer, stop, update, task } = pine
+function QuestionCard({ chat, question, autoFocus }: {
+  chat: ChatControls; question: NonNullable<Pine['task']['question']>; autoFocus: boolean
+}) {
+  const { answer, stop, update, task } = chat
+  const questionId = 'question-' + task.id
   const { text, options, draft = '', sending, error } = question
   const stopping = task.running === 'Stopping'
   const disabled = sending || stopping
@@ -81,16 +84,16 @@ function QuestionCard({ pine, question, autoFocus }: { pine: Pine; question: Non
   }
 
   return <div className="composer-wrap">
-    <div className="composer question" role="group" aria-labelledby="question-text">
+    <div className="composer question" role="group" aria-labelledby={questionId}>
       <div className="row question-heading"><MessageCircleQuestionMark/>Question from Pi</div>
       <div className="question-body">
-        <p id="question-text" aria-live="polite">{text}</p>
+        <p id={questionId} aria-live="polite">{text}</p>
         {!!options.length && <div className="question-options">
           {options.map(option => <button className="btn" key={option} disabled={disabled}
             title="Send this answer" onClick={() => answer(option)}>{option}</button>)}
         </div>}
       </div>
-      <textarea ref={input} rows={2} autoFocus={autoFocus} aria-label="Your answer" aria-describedby="question-text" disabled={disabled}
+      <textarea ref={input} rows={2} autoFocus={autoFocus} aria-label="Your answer" aria-describedby={questionId} disabled={disabled}
         placeholder={options.length ? 'Or type your own answer…' : 'Type your answer…'}
         value={draft} onChange={e => update({ question: { ...question, draft: e.target.value } })}
         onKeyDown={e => {
@@ -101,7 +104,7 @@ function QuestionCard({ pine, question, autoFocus }: { pine: Pine; question: Non
         }}/>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row">
-        <button className="send stop" title="Stop agent (Esc)" disabled={stopping} onClick={stop}><Square fill="currentColor"/></button>
+        <button className="send stop" title={task.side ? 'Stop side chat' : 'Stop agent (Esc)'} disabled={stopping} onClick={stop}><Square fill="currentColor"/></button>
         <button className="btn push" disabled={disabled} title="Continue without an answer" onClick={() => answer(null)}>Skip</button>
         <button className="btn solid" disabled={disabled || !draft.trim()} onClick={submit}>Send answer<ArrowUp/></button>
       </div>
@@ -109,10 +112,14 @@ function QuestionCard({ pine, question, autoFocus }: { pine: Pine; question: Non
   </div>
 }
 
-export function Composer({ pine, repo, folders, pick, connectAccount, finding }: {
-  pine: Pine; repo?: Repository | null; folders: string[]; pick: () => void; connectAccount: () => void; finding: boolean
+export function Composer({ pine, side, repo, folders = [], pick, connectAccount, finding }: {
+  pine: Pine; side?: ChatControls; repo?: Repository | null; folders?: string[]; pick?: () => void
+  connectAccount: () => void; finding: boolean
 }) {
-  const { task, models, model, level, update, send, stop, setError } = pine
+  const { models, setError } = pine
+  const chat = side ?? pine
+  const { task, model, level, update, send, stop } = chat
+  const autoFocus = !finding && (!pine.side || !!side)
   const files = task.files ?? []
   const last = task.lines?.at(-1)
   // A refreshed CLI session may have moved on since this suggestion was requested.
@@ -167,7 +174,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount, finding }:
   }, [task.question?.requestId])
   useEffect(() => {
     closeMenu()
-    if (!finding && !task.loading) input.current?.focus()
+    if (!task.loading && autoFocus) input.current?.focus()
   }, [task.id, task.loading, task.question?.requestId])
   useEffect(() => {
     if (!task.running && menu === 'send') closeMenu()
@@ -205,16 +212,17 @@ export function Composer({ pine, repo, folders, pick, connectAccount, finding }:
   }
 
   useEffect(() => {
+    const here = (e: DragEvent) => !!(e.target instanceof Element && e.target.closest('.side-chat')) === !!task.side
     const over = (e: DragEvent) => {
       if (e.dataTransfer?.types.includes('Files')) {
         e.preventDefault()
-        drag(!task.question)
+        drag(here(e) && !task.question)
       }
     }
     const drop = (e: DragEvent) => {
       e.preventDefault()
       drag(false)
-      if (!task.question && e.dataTransfer?.files.length && !reading) void attach([...e.dataTransfer.files])
+      if (here(e) && !task.question && e.dataTransfer?.files.length && !reading) void attach([...e.dataTransfer.files])
     }
     const leave = (e: DragEvent) => { if (!e.relatedTarget) drag(false) }
     window.addEventListener('dragover', over)
@@ -254,7 +262,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount, finding }:
     input.current?.focus()
   }
 
-  if (task.question) return <QuestionCard key={task.question.requestId} pine={pine} question={task.question} autoFocus={!finding}/>
+  if (task.question) return <QuestionCard key={task.question.requestId} chat={chat} autoFocus={autoFocus} question={task.question}/>
   return <div className={'composer-wrap ' + (dragging ? 'dragging' : '')}>
     <div className="queued" aria-live="polite">
       {task.queue && <>
@@ -270,9 +278,9 @@ export function Composer({ pine, repo, folders, pick, connectAccount, finding }:
           <button aria-label={'Remove ' + file.name} onClick={() => update({ files: files.filter((_, j) => j !== i) })}><X/></button>
         </div>)}
       </div>}
-      <textarea ref={input} rows={2} aria-label="Message Pi"
+      <textarea ref={input} rows={2} aria-label={task.side ? 'Message side chat' : 'Message Pi'}
         aria-keyshortcuts={nextStep ? 'Tab' : undefined}
-        placeholder={nextStep ?? (isProjectChat(task.id) ? 'Chat about this project…' : task.cwd ? 'Describe a task for Pi…' : 'Message Pi…')}
+        placeholder={nextStep ?? (task.side ? 'Ask about this selection…' : isProjectChat(task.id) ? 'Chat about this project…' : task.cwd ? 'Describe a task for Pi…' : 'Message Pi…')}
         value={task.draft ?? ''} onChange={e => update({ draft: e.target.value })}
         onPaste={e => {
           if (e.clipboardData.files.length) {
@@ -342,7 +350,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount, finding }:
         <div className="row push">
           {nextStep && <Shortcut>Tab to fill</Shortcut>}
           {task.running && <>
-            <button className="send stop" title="Stop agent (Esc)" disabled={stopping} onClick={stop}><Square fill="currentColor"/></button>
+            <button className="send stop" title={task.side ? 'Stop side chat' : 'Stop agent (Esc)'} disabled={stopping} onClick={stop}><Square fill="currentColor"/></button>
             <div className="picker">
               <button className="pick" title="Send mode" aria-expanded={menu === 'send'} disabled={stopping || task.creatingWorktree}
                 onClick={() => toggle('send')}>{delivery.label}<ChevronDown/></button>
@@ -360,7 +368,7 @@ export function Composer({ pine, repo, folders, pick, connectAccount, finding }:
       </div>
       {dragging && <div className="drop-zone"><Paperclip/>Drop files to attach</div>}
     </div>
-    {isDraft(task) && <div className="under-bar">
+    {isDraft(task) && !task.side && pick && <div className="under-bar">
       <div className="picker">
         <button className="pick" onClick={() => toggle('folder')}>
           {task.cwd ? <Folder/> : <MessageCircle/>}<span className="truncate" title={task.cwd ?? undefined}>

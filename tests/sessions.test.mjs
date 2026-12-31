@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -110,6 +110,9 @@ const server = createServer(async (req, res) => {
     call('web_fetch', { url: 'https://docs.example.com/guide#section' })
   } else if (last.role === 'user' && text?.startsWith('write: ')) {
     call('write', { path: 'answer.txt', content: text.slice(7) })
+  } else if (last.role === 'user' && text?.startsWith('file tool: ')) {
+    const [name, ...inputs] = JSON.parse(text.slice('file tool: '.length))
+    call(name, ...inputs)
   } else if (last.role === 'user' && (text === 'please read' || text === 'pause then read')) {
     if (text === 'pause then read') {
       send({ role: 'assistant', content: 'Reading…' })
@@ -207,6 +210,185 @@ test('standalone chats stream, accept attachments, and never receive local tools
   assert.equal(titleRequests.length, 1)
   assert.equal(history(saved.id).lines.filter(l => l.role === 'user').length, 2)
   await assert.rejects(prompt({ ...message, cwd: project }, () => {}), /folder/)
+})
+
+function sideChat(parent, text, selection = {}) {
+  const message = selection.message ?? 1
+  const source = history(parent.id).lines.filter(l => l.role === 'user' || l.role === 'assistant')[message]
+  return { ...input(parent.cwd, text), id: 'pine-side-' + randomUUID(), side: {
+    parentId: parent.id, message, messageId: source?.messageId, role: 'assistant', start: 6, prefix: 'Hello ', text: 'there', ...selection,
+  } }
+}
+
+test('side chats snapshot through the selection, keep their own history and reopen without later turns', async () => {
+  const parent = input(null, 'earlier question')
+  await prompt(parent, () => {})
+  await prompt({ ...parent, text: 'later question' }, () => {})
+  const original = history(parent.id)
+  const child = sideChat(parent, 'explain that')
+  await assert.rejects(prompt({ ...child, side: { ...child.side, message: 4 } }, () => {}), /conversation has changed/)
+  await assert.rejects(prompt({ ...child, side: { ...child.side, start: 0 } }, () => {}), /side chat selection/)
+  const events = []
+  await prompt(child, event => events.push(event))
+  assert.deepEqual(activeTools(), ['ask_user', ...web])
+  const messages = JSON.stringify(requests.at(-1).messages)
+  assert.match(messages, /earlier question.*Hello there.*selectedText.*there.*explain that/)
+  assert.doesNotMatch(messages, /later question|Hello there!|context-marker/)
+  assert.ok(events.some(e => e.id === child.id && e.type === 'delta'))
+  const { prefix, ...anchor } = child.side
+  const saved = (await list()).find(t => t.id === child.id)
+  assert.deepEqual(saved.side, anchor)
+  assert.equal(saved.cwd, null)
+  const savedChat = history(child.id)
+  assert.deepEqual(savedChat.lines.map(l => l.text), ['explain that', 'Hello there!'])
+  assert.equal(savedChat.model, child.model)
+  assert.equal(savedChat.level, child.level)
+  await prompt({ ...child, side: undefined, text: 'one more question' }, () => {})
+  assert.deepEqual(activeTools(), ['ask_user', ...web])
+  const followUp = JSON.stringify(requests.at(-1).messages)
+  assert.match(followUp, /earlier question.*explain that.*one more question/)
+  assert.equal(followUp.match(/selectedText/g).length, 1)
+  assert.doesNotMatch(followUp, /later question/)
+  assert.deepEqual(history(parent.id).lines, original.lines)
+  await assert.rejects(prompt({ ...child, cwd: project }, () => {}), /folder/)
+})
+
+test('the selected Pi entry pins context even if another branch has the same text and ordinal', async () => {
+  const parent = input(project, 'original topic')
+  const cli = pi.SessionManager.create(project, sessions, { id: parent.id })
+  const user = content => cli.appendMessage({ role: 'user', content, timestamp: Date.now() })
+  const reply = () => cli.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Hello there!' }], stopReason: 'stop', timestamp: Date.now() })
+  const common = user('common question')
+  reply()
+  user('original topic')
+  const selected = reply()
+  await list()
+  const child = sideChat(parent, 'explain this', { message: 3 })
+  assert.equal(child.side.messageId, selected)
+  cli.branch(common)
+  reply()
+  user('unrelated later question')
+  const replacement = reply()
+  assert.equal(history(parent.id).lines.at(-1).messageId, replacement)
+  for (const messageId of [undefined, 'missing', common]) {
+    await assert.rejects(prompt({ ...child, side: { ...child.side, messageId } }, () => {}), /selection|conversation has changed/)
+  }
+  await prompt(child, () => {})
+  const messages = JSON.stringify(requests.at(-1).messages)
+  assert.match(messages, /original topic.*Hello there.*explain this/)
+  assert.doesNotMatch(messages, /unrelated later question/)
+  assert.equal((await list()).find(t => t.id === child.id).side.messageId, selected)
+  assert.equal(history(parent.id).lines.at(-1).messageId, replacement)
+})
+
+test('messages delivered live carry the same Pi IDs as history, including a completed stream', async () => {
+  const parent = input(null, 'first turn')
+  const events = []
+  await prompt(parent, e => events.push(e))
+  const saved = history(parent.id).lines
+  assert.ok(saved.every(l => l.messageId))
+  assert.deepEqual(events.filter(e => e.type === 'line').map(e => e.line.messageId), saved.map(l => l.messageId))
+  const { streamId } = events.find(e => e.type === 'delta')
+  assert.ok(streamId)
+  assert.equal(saved.at(-1).streamId, streamId)
+  const child = sideChat(parent, 'ask later', { messageId: undefined, streamId })
+  await prompt({ ...parent, text: 'newer turn' }, () => {})
+  await assert.rejects(prompt({ ...child, side: { ...child.side, streamId: 'missing' } }, () => {}), /conversation has changed/)
+  await prompt(child, () => {})
+  const messages = JSON.stringify(requests.at(-1).messages)
+  assert.match(messages, /first turn.*Hello there.*ask later/)
+  assert.doesNotMatch(messages, /newer turn/)
+  assert.equal((await list()).find(t => t.id === child.id).side.messageId, saved.at(-1).messageId)
+})
+
+test('older saved side chats without message IDs reopen with their original snapshot', async () => {
+  const parent = input(null, 'original conversation')
+  await prompt(parent, () => {})
+  const child = sideChat(parent, 'follow up')
+  const anchor = { parentId: parent.id, role: 'assistant', message: 1, start: 6, text: 'there' }
+  const legacy = pi.SessionManager.create(chats, sessions, { id: child.id })
+  legacy.appendCustomMessageEntry('pine-side-chat', 'legacy snapshot', false, anchor)
+  legacy.appendMessage({ role: 'user', content: 'earlier side question', timestamp: Date.now() })
+  assert.deepEqual((await list()).find(t => t.id === child.id).side, anchor)
+  await prompt({ ...child, side: undefined }, () => {})
+  assert.match(JSON.stringify(requests.at(-1).messages), /legacy snapshot.*earlier side question.*follow up/)
+})
+
+test('a side question can run during a stream without stopping or waiting for its parent', { timeout: 12000 }, async t => {
+  const parent = input(null, 'wait for stop')
+  const ready = Promise.withResolvers()
+  const waiting = prompt(parent, e => { if (e.type === 'delta') ready.resolve(e) })
+  t.after(() => stop(parent.id))
+  const { streamId } = await ready.promise
+  assert.ok(streamId)
+  const child = sideChat(parent, 'what does that mean?', { text: 'Hello', prefix: '', start: 0, streamId })
+  await prompt(child, () => {})
+  assert.match(JSON.stringify(requests.at(-1).messages), /wait for stop.*Hello.*what does that mean/)
+  await stop(parent.id)
+  assert.equal((await waiting).stopped, true)
+  assert.equal(history(child.id).lines.at(-1).text, 'Hello there!')
+})
+
+test('side chats from coding tasks and project chats stay read-only, including on resume', async () => {
+  for (const kind of ['task', 'ask']) {
+    const parent = { ...input(project, 'project question'), id: `pine-${kind}-${randomUUID()}` }
+    await prompt(parent, () => {})
+    const child = sideChat(parent, 'please read', { message: 0, role: 'user', start: 0, prefix: '', text: 'project' })
+    await assert.rejects(prompt({ ...child, newWorktree: true }, () => {}), /new project task/)
+    await assert.rejects(prompt({ ...child, cwd: null }, () => {}), /folder/)
+    await assert.rejects(prompt({ ...child, id: input(project, '').id }, () => {}), /side chat ID/)
+    await assert.rejects(prompt({ ...child, side: undefined }, () => {}), /side chat selection/)
+    await prompt(child, () => {})
+    assert.deepEqual(activeTools(), ['ask_user', 'find', 'grep', 'ls', 'read', ...web])
+    const transcript = JSON.stringify(requests.at(-1).messages)
+    assert.match(transcript, /project-file-marker/)
+    assert.doesNotMatch(transcript, /context-marker|project question|Hello there!/)
+    assert.equal((await list()).find(t => t.id === child.id).cwd, project)
+    await prompt({ ...child, side: undefined, text: 'write: forbidden' }, () => {})
+    assert.deepEqual(activeTools(), ['ask_user', 'find', 'grep', 'ls', 'read', ...web])
+    assert.equal(readFileSync(join(project, 'answer.txt'), 'utf8'), 'project-file-marker')
+  }
+})
+
+test('project file tools stay inside the selected folder in new and resumed side chats and project chats', async () => {
+  const cwd = join(root, 'scoped')
+  const sibling = cwd + '-other'
+  mkdirSync(cwd)
+  mkdirSync(sibling)
+  writeFileSync(join(cwd, 'inside.txt'), 'allowed-marker')
+  writeFileSync(join(sibling, 'outside.txt'), 'outside-marker')
+  symlinkSync(sibling, join(cwd, 'outside-dir'))
+  symlinkSync(join(sibling, 'outside.txt'), join(cwd, 'outside-file'))
+  symlinkSync(join(cwd, 'inside.txt'), join(cwd, 'inside-link'))
+  const tool = (name, ...inputs) => 'file tool: ' + JSON.stringify([name, ...inputs])
+  const read = tool('read', { path: '../scoped-other/outside.txt' }, { path: join(sibling, 'outside.txt') },
+    { path: 'outside-file' }, { path: 'outside-dir/outside.txt' })
+  const parent = input(cwd, 'original question')
+  await prompt(parent, () => {})
+  const child = sideChat(parent, read)
+  const ask = { ...input(cwd, read), id: 'pine-ask-' + randomUUID() }
+  for (const chat of [child, ask]) {
+    await prompt(chat, () => {})
+    const results = history(chat.id).lines.filter(l => l.role === 'tool')
+    assert.equal(results.length, 4)
+    assert.ok(results.every(l => l.failed && /inside this project/.test(l.output)))
+    await list()
+    for (const name of ['ls', 'find', 'grep']) {
+      const text = tool(name, ...[sibling, '..', 'outside-dir'].map(path => name === 'ls' ? { path } : { path, pattern: 'outside' }))
+      await prompt({ ...chat, side: undefined, text }, () => {})
+      const denied = history(chat.id).lines.filter(l => l.role === 'tool' && l.name === name)
+      assert.equal(denied.length, 3)
+      assert.ok(denied.every(l => l.failed && /inside this project/.test(l.output)))
+    }
+    const resumed = tool('read', { path: 'inside-link' }, { path: join(cwd, 'inside.txt') }, { path: 'outside-file' })
+    await prompt({ ...chat, side: undefined, text: resumed }, () => {})
+    const reads = history(chat.id).lines.filter(l => l.role === 'tool' && l.name === 'read').slice(-3)
+    assert.deepEqual(reads.map(l => l.failed), [false, false, true])
+    assert.deepEqual(reads.slice(0, 2).map(l => l.output), ['allowed-marker', 'allowed-marker'])
+    assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /outside-marker/)
+    await prompt({ ...chat, side: undefined, text: tool('ls', {}) }, () => {})
+    assert.match(requests.at(-1).messages.at(-1).content, /inside\.txt/)
+  }
 })
 
 test('standalone and project chats search and read public pages without sending the session to Exa', async t => {
