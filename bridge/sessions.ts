@@ -13,6 +13,7 @@ import { publishPullRequest, pullRequest, pullRequestChanges } from './pullReque
 import { createQuestions } from './questions.js'
 import { pushTarget, pushToRemote } from './remotes.js'
 import { ai, pi, sdkArgs } from './sdk.js'
+import { projectFileTools } from './projectTools.js'
 import { sideAnchor, sideChatType } from './sideChat.js'
 import { webTools } from './web.js'
 
@@ -593,16 +594,19 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
     const info = managerFor(id, run.cwd, input.side)
     run.manager = info.manager
     created = info.created
+    const files = projectChat && !standalone ? projectFileTools(cwd) : []
     const { session } = await pi.createAgentSession({
       cwd, agentDir, sessionManager: run.manager, modelRuntime: runtime, model, thinkingLevel: level,
-      customTools: tools ? [run.questions.tool, ...webTools] : [run.questions.tool],
+      customTools: tools ? [run.questions.tool, ...webTools, ...files] : [run.questions.tool],
       ...(tools ? {
         noTools: 'all' as const, tools, excludeTools: ['mcp__*'],
         resourceLoader: chatResources(projectChat), settingsManager: pi.SettingsManager.inMemory(),
       } : { settingsManager: projectSettings(cwd) }),
     })
     run.session = session
-    if (tools && session.getActiveToolNames().some(name => !tools.includes(name))) {
+    // Fail closed if an independently installed Pi runtime didn't override its built-ins.
+    if (tools && (session.getActiveToolNames().some(name => !tools.includes(name)) ||
+        files.some(tool => session.getToolDefinition?.(tool.name)?.execute !== tool.execute))) {
       throw new Error('Could not restrict tools for this conversation.')
     }
     if (!tools) await session.bindExtensions({})

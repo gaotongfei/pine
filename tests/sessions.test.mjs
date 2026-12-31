@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -110,6 +110,9 @@ const server = createServer(async (req, res) => {
     call('web_fetch', { url: 'https://docs.example.com/guide#section' })
   } else if (last.role === 'user' && text?.startsWith('write: ')) {
     call('write', { path: 'answer.txt', content: text.slice(7) })
+  } else if (last.role === 'user' && text?.startsWith('file tool: ')) {
+    const [name, ...inputs] = JSON.parse(text.slice('file tool: '.length))
+    call(name, ...inputs)
   } else if (last.role === 'user' && (text === 'please read' || text === 'pause then read')) {
     if (text === 'pause then read') {
       send({ role: 'assistant', content: 'Reading…' })
@@ -280,6 +283,47 @@ test('side chats from coding tasks and project chats stay read-only, including o
     await prompt({ ...child, side: undefined, text: 'write: forbidden' }, () => {})
     assert.deepEqual(activeTools(), ['ask_user', 'find', 'grep', 'ls', 'read', ...web])
     assert.equal(readFileSync(join(project, 'answer.txt'), 'utf8'), 'project-file-marker')
+  }
+})
+
+test('project file tools stay inside the selected folder in new and resumed side chats and project chats', async () => {
+  const cwd = join(root, 'scoped')
+  const sibling = cwd + '-other'
+  mkdirSync(cwd)
+  mkdirSync(sibling)
+  writeFileSync(join(cwd, 'inside.txt'), 'allowed-marker')
+  writeFileSync(join(sibling, 'outside.txt'), 'outside-marker')
+  symlinkSync(sibling, join(cwd, 'outside-dir'))
+  symlinkSync(join(sibling, 'outside.txt'), join(cwd, 'outside-file'))
+  symlinkSync(join(cwd, 'inside.txt'), join(cwd, 'inside-link'))
+  const tool = (name, ...inputs) => 'file tool: ' + JSON.stringify([name, ...inputs])
+  const read = tool('read', { path: '../scoped-other/outside.txt' }, { path: join(sibling, 'outside.txt') },
+    { path: 'outside-file' }, { path: 'outside-dir/outside.txt' })
+  const parent = input(cwd, 'original question')
+  await prompt(parent, () => {})
+  const child = sideChat(parent, read)
+  const ask = { ...input(cwd, read), id: 'pine-ask-' + randomUUID() }
+  for (const chat of [child, ask]) {
+    await prompt(chat, () => {})
+    const results = history(chat.id).lines.filter(l => l.role === 'tool')
+    assert.equal(results.length, 4)
+    assert.ok(results.every(l => l.failed && /inside this project/.test(l.output)))
+    await list()
+    for (const name of ['ls', 'find', 'grep']) {
+      const text = tool(name, ...[sibling, '..', 'outside-dir'].map(path => name === 'ls' ? { path } : { path, pattern: 'outside' }))
+      await prompt({ ...chat, side: undefined, text }, () => {})
+      const denied = history(chat.id).lines.filter(l => l.role === 'tool' && l.name === name)
+      assert.equal(denied.length, 3)
+      assert.ok(denied.every(l => l.failed && /inside this project/.test(l.output)))
+    }
+    const resumed = tool('read', { path: 'inside-link' }, { path: join(cwd, 'inside.txt') }, { path: 'outside-file' })
+    await prompt({ ...chat, side: undefined, text: resumed }, () => {})
+    const reads = history(chat.id).lines.filter(l => l.role === 'tool' && l.name === 'read').slice(-3)
+    assert.deepEqual(reads.map(l => l.failed), [false, false, true])
+    assert.deepEqual(reads.slice(0, 2).map(l => l.output), ['allowed-marker', 'allowed-marker'])
+    assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /outside-marker/)
+    await prompt({ ...chat, side: undefined, text: tool('ls', {}) }, () => {})
+    assert.match(requests.at(-1).messages.at(-1).content, /inside\.txt/)
   }
 })
 
