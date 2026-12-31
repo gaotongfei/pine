@@ -1,4 +1,4 @@
-import type { Prompt, SideAnchor } from '../shared/protocol'
+import type { MessageSource, Prompt, SideAnchor } from '../shared/protocol'
 import type { Task } from './usePine'
 
 export type SideSelection = NonNullable<Prompt['side']>
@@ -18,8 +18,15 @@ export function parentTasks(threads: Record<string, Task>) {
   return parents
 }
 
+export function matchesSource(anchor: MessageSource, source: MessageSource) {
+  if (anchor.messageId && source.messageId) return anchor.messageId === source.messageId
+  if (anchor.streamId) return anchor.streamId === source.streamId
+  return !anchor.messageId // Legacy saved anchor: only the ordinal and passage are available.
+}
+
 export function sameSelection(a: SideAnchor, b: SideAnchor) {
-  return a.parentId === b.parentId && a.message === b.message && a.role === b.role && a.start === b.start && a.text === b.text
+  return a.parentId === b.parentId && a.message === b.message && a.role === b.role && matchesSource(a, b) &&
+    a.start === b.start && a.text === b.text
 }
 
 export function selectedPassage(parentId: string, root: Element, target: EventTarget | null) {
@@ -37,7 +44,9 @@ export function selectedPassage(parentId: string, root: Element, target: EventTa
   before.setEnd(range.startContainer, range.startOffset)
   const prefix = before.toString()
   const message = [...root.querySelectorAll('[data-chat-role]')].indexOf(element)
-  const side: SideSelection = { parentId, role, message, start: prefix.length, text, prefix }
+  const { messageId, streamId } = element.dataset
+  if (!messageId && !streamId) return
+  const side: SideSelection = { parentId, role, message, messageId, streamId, start: prefix.length, text, prefix }
   return { side, copy: selection.toString() }
 }
 

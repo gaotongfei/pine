@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Copy, LoaderCircle, MessageCircle, MessageCircleQuestionMark } from 'lucide-react'
 import { Shortcut } from './common'
-import { passageRange, type SideSelection, type SideTask } from './sideChats'
+import { matchesSource, passageRange, type SideSelection, type SideTask } from './sideChats'
 import type { Task } from './usePine'
 
 export type PassageMenu = { side: SideSelection; copy: string; x: number; y: number }
@@ -65,11 +65,14 @@ export function SideChatMarks({ chats, active, open, lines, partial }: Pick<Task
     const layer = marks.current!
     const root = layer.parentElement!
     const messages = root.querySelectorAll<HTMLElement>('[data-chat-role]')
-    const items = chats.map((chat, i) => {
+    const items = chats.flatMap((chat, i) => {
       const anchor = chat.side
       const message = messages[anchor.message]
-      const range = message?.dataset.chatRole === anchor.role ? passageRange(message, anchor) : undefined
-      return { id: chat.id, range, message, button: layer.children[i] as HTMLElement }
+      const button = layer.children[i] as HTMLElement
+      const visible = message?.dataset.chatRole === anchor.role && matchesSource(anchor, message.dataset)
+      button.style.display = visible ? '' : 'none'
+      if (!visible) return []
+      return [{ id: chat.id, range: passageRange(message, anchor), message, button }]
     })
     // CSS highlights don't modify React's Markdown DOM or affect selection offsets.
     if (CSS.highlights) {

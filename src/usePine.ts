@@ -26,7 +26,7 @@ export interface Task extends Thread {
   sendMode?: SendMode
   queue?: Extract<Update, { type: 'queue' }>
   question?: Question & { draft?: string; sending?: boolean; error?: string }
-  partial?: string
+  partial?: { role: 'assistant'; text: string; streamId?: string }
   error?: string
   loading?: boolean
   unread?: boolean
@@ -45,7 +45,9 @@ function fresh(cwd: Folder, workspace?: Workspace): Task {
 }
 
 function applyUpdate(task: Task, event: Exclude<Update, { type: 'branch' }>): Partial<Task> {
-  if (event.type === 'delta') return { partial: (task.partial ?? '') + event.text }
+  if (event.type === 'delta') return {
+    partial: { role: 'assistant', text: (task.partial?.text ?? '') + event.text, streamId: event.streamId },
+  }
   if (event.type === 'worktree') return {
     cwd: event.cwd, creatingWorktree: false, running: task.running === 'Stopping' ? 'Stopping' : 'Starting Pi',
   }
@@ -65,7 +67,7 @@ function applyUpdate(task: Task, event: Exclude<Update, { type: 'branch' }>): Pa
     }
   }
   lines.push(line)
-  return { lines, partial: '' }
+  return { lines, partial: undefined }
 }
 
 export function usePine(pinned: string[], refreshGit: () => void, sideId?: string) {
@@ -338,7 +340,7 @@ export function usePine(pinned: string[], refreshGit: () => void, sideId?: strin
       draft: '', files: [], nextStep: undefined, sendMode: undefined, updated: Date.now(), error: undefined,
       ...(!task.running && {
         running: newWorktree ? 'Naming and creating worktree' : 'Starting Pi', creatingWorktree: newWorktree,
-        partial: '', model: model.key, level,
+        partial: undefined, model: model.key, level,
       }),
     })
     setError('')
@@ -347,7 +349,7 @@ export function usePine(pinned: string[], refreshGit: () => void, sideId?: strin
       const result = await request('prompt', { id, cwd, side, newWorktree, text, attachments, model: model.key, level, mode })
       if (!result) return
       patch(id, old => result.stopped && old.creatingWorktree ? restore(old) : ({
-        running: undefined, queue: undefined, question: undefined, sendMode: undefined, partial: '', unread: !visible(id),
+        running: undefined, queue: undefined, question: undefined, sendMode: undefined, partial: undefined, unread: !visible(id),
         title: result.title || old.title, updated: Date.now(), version: result.version ?? old.version,
         sidePrefix: result.version ? undefined : old.sidePrefix,
         lines: result.stopped ? [...old.lines!, { role: 'note', text: 'Stopped' }] : old.lines,

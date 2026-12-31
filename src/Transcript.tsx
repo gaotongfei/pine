@@ -75,13 +75,14 @@ const Message = memo(function Message({ line, running, nested, streaming }: {
   }
   if (line.role === 'user') return <div className="user-message">
     <CopyText text={line.text}/>
-    <div data-message-text data-chat-role={nested ? undefined : 'user'}>
+    <div data-message-text data-chat-role={nested ? undefined : 'user'} data-message-id={line.messageId}>
       {line.images?.map((src, i) => <img key={i} src={src} alt="Attachment"/>)}{line.text}
     </div>
   </div>
   return <div className="answer">
     <PineMark size={19}/>
-    <div className="markdown" data-message-text data-chat-role="assistant" data-streaming={streaming}>
+    <div className="markdown" data-message-text data-chat-role="assistant" data-streaming={streaming}
+      data-message-id={line.messageId} data-stream-id={line.streamId}>
       <Markdown remarkPlugins={[remarkGfm]} urlTransform={linkTransform} components={{
         // Never navigate the privileged webview or load remote tracking images.
         a: MarkdownLink,
@@ -129,7 +130,6 @@ export function Transcript({ task, openFile, openSide, activeSide, scroll: searc
   const [menu, setMenu] = useState<PassageMenu>()
   const [held, hold] = useState<Pick<Task, 'lines' | 'partial'>>()
   const { lines, partial } = held ?? task
-  const preview = useMemo<Line | undefined>(() => partial ? { role: 'assistant', text: partial } : undefined, [partial])
   const project = useMemo(() => task.cwd ? { id: task.id, cwd: task.cwd, open: openFile } : null, [task.id, task.cwd, openFile])
   const localScroll = useRef<HTMLDivElement>(null)
   const scroll = searchScroll ?? localScroll
@@ -203,7 +203,7 @@ export function Transcript({ task, openFile, openSide, activeSide, scroll: searc
       {task.loading && <div className="hint"><LoaderCircle className="spin"/>Opening session…</div>}
       <ProjectLinks value={project}>
         {lines && <Messages lines={lines} running={!!task.running}/>}
-        {preview && <Message streaming line={preview}/>}
+        {partial && <Message streaming line={partial}/>}
       </ProjectLinks>
       {held ? <div className="working" role="status">Clear selection to see the latest reply</div> :
         task.running && !task.question && <div className="working" role="status"><LoaderCircle className="spin"/>{partial ? 'Responding' : task.running}…</div>}

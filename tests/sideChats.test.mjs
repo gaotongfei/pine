@@ -38,6 +38,14 @@ test('only the same passage reopens a side chat, not repeated text or another co
   }
 })
 
+test('identical passages on sibling Pi branches stay separate, while legacy and live anchors reopen', () => {
+  const saved = { ...anchor, messageId: 'first', streamId: 'reply' }
+  assert.equal(sameSelection(saved, { ...saved, messageId: 'other' }), false)
+  assert.equal(sameSelection({ ...anchor, streamId: 'reply' }, saved), true)
+  assert.equal(sameSelection({ ...anchor, streamId: 'other' }, saved), false)
+  assert.equal(sameSelection(anchor, saved), true)
+})
+
 test('anchors prefer the exact rendered offset and tolerate unambiguous Markdown reflow', () => {
   assert.equal(passageStart('again again', anchor), 6)
   assert.equal(passageStart('🔎  **again', anchor), 6)

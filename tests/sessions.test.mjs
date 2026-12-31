@@ -213,8 +213,10 @@ test('standalone chats stream, accept attachments, and never receive local tools
 })
 
 function sideChat(parent, text, selection = {}) {
+  const message = selection.message ?? 1
+  const source = history(parent.id).lines.filter(l => l.role === 'user' || l.role === 'assistant')[message]
   return { ...input(parent.cwd, text), id: 'pine-side-' + randomUUID(), side: {
-    parentId: parent.id, message: 1, role: 'assistant', start: 6, prefix: 'Hello ', text: 'there', ...selection,
+    parentId: parent.id, message, messageId: source?.messageId, role: 'assistant', start: 6, prefix: 'Hello ', text: 'there', ...selection,
   } }
 }
 
@@ -251,13 +253,75 @@ test('side chats snapshot through the selection, keep their own history and reop
   await assert.rejects(prompt({ ...child, cwd: project }, () => {}), /folder/)
 })
 
+test('the selected Pi entry pins context even if another branch has the same text and ordinal', async () => {
+  const parent = input(project, 'original topic')
+  const cli = pi.SessionManager.create(project, sessions, { id: parent.id })
+  const user = content => cli.appendMessage({ role: 'user', content, timestamp: Date.now() })
+  const reply = () => cli.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'Hello there!' }], stopReason: 'stop', timestamp: Date.now() })
+  const common = user('common question')
+  reply()
+  user('original topic')
+  const selected = reply()
+  await list()
+  const child = sideChat(parent, 'explain this', { message: 3 })
+  assert.equal(child.side.messageId, selected)
+  cli.branch(common)
+  reply()
+  user('unrelated later question')
+  const replacement = reply()
+  assert.equal(history(parent.id).lines.at(-1).messageId, replacement)
+  for (const messageId of [undefined, 'missing', common]) {
+    await assert.rejects(prompt({ ...child, side: { ...child.side, messageId } }, () => {}), /selection|conversation has changed/)
+  }
+  await prompt(child, () => {})
+  const messages = JSON.stringify(requests.at(-1).messages)
+  assert.match(messages, /original topic.*Hello there.*explain this/)
+  assert.doesNotMatch(messages, /unrelated later question/)
+  assert.equal((await list()).find(t => t.id === child.id).side.messageId, selected)
+  assert.equal(history(parent.id).lines.at(-1).messageId, replacement)
+})
+
+test('messages delivered live carry the same Pi IDs as history, including a completed stream', async () => {
+  const parent = input(null, 'first turn')
+  const events = []
+  await prompt(parent, e => events.push(e))
+  const saved = history(parent.id).lines
+  assert.ok(saved.every(l => l.messageId))
+  assert.deepEqual(events.filter(e => e.type === 'line').map(e => e.line.messageId), saved.map(l => l.messageId))
+  const { streamId } = events.find(e => e.type === 'delta')
+  assert.ok(streamId)
+  assert.equal(saved.at(-1).streamId, streamId)
+  const child = sideChat(parent, 'ask later', { messageId: undefined, streamId })
+  await prompt({ ...parent, text: 'newer turn' }, () => {})
+  await assert.rejects(prompt({ ...child, side: { ...child.side, streamId: 'missing' } }, () => {}), /conversation has changed/)
+  await prompt(child, () => {})
+  const messages = JSON.stringify(requests.at(-1).messages)
+  assert.match(messages, /first turn.*Hello there.*ask later/)
+  assert.doesNotMatch(messages, /newer turn/)
+  assert.equal((await list()).find(t => t.id === child.id).side.messageId, saved.at(-1).messageId)
+})
+
+test('older saved side chats without message IDs reopen with their original snapshot', async () => {
+  const parent = input(null, 'original conversation')
+  await prompt(parent, () => {})
+  const child = sideChat(parent, 'follow up')
+  const anchor = { parentId: parent.id, role: 'assistant', message: 1, start: 6, text: 'there' }
+  const legacy = pi.SessionManager.create(chats, sessions, { id: child.id })
+  legacy.appendCustomMessageEntry('pine-side-chat', 'legacy snapshot', false, anchor)
+  legacy.appendMessage({ role: 'user', content: 'earlier side question', timestamp: Date.now() })
+  assert.deepEqual((await list()).find(t => t.id === child.id).side, anchor)
+  await prompt({ ...child, side: undefined }, () => {})
+  assert.match(JSON.stringify(requests.at(-1).messages), /legacy snapshot.*earlier side question.*follow up/)
+})
+
 test('a side question can run during a stream without stopping or waiting for its parent', { timeout: 12000 }, async t => {
   const parent = input(null, 'wait for stop')
   const ready = Promise.withResolvers()
-  const waiting = prompt(parent, e => { if (e.type === 'delta') ready.resolve() })
+  const waiting = prompt(parent, e => { if (e.type === 'delta') ready.resolve(e) })
   t.after(() => stop(parent.id))
-  await ready.promise
-  const child = sideChat(parent, 'what does that mean?', { text: 'Hello', prefix: '', start: 0 })
+  const { streamId } = await ready.promise
+  assert.ok(streamId)
+  const child = sideChat(parent, 'what does that mean?', { text: 'Hello', prefix: '', start: 0, streamId })
   await prompt(child, () => {})
   assert.match(JSON.stringify(requests.at(-1).messages), /wait for stop.*Hello.*what does that mean/)
   await stop(parent.id)

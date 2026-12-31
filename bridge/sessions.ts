@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { fork } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager } from '@earendil-works/pi-coding-agent'
+import type { AgentSession, AgentSessionEvent, ModelRuntime, ResourceLoader, SessionManager, SessionMessageEntry } from '@earendil-works/pi-coding-agent'
 import { ASK_USER, isProjectChat, isSideChat, pineSessionKind, type API, type Catalog, type Folder, type History, type Line, type Project, type Prompt, type Thread, type Update } from '../shared/protocol.js'
 import { accountProviders } from './accounts.js'
 import { commitChanges, commitPreview, commitSnapshot } from './commits.js'
@@ -14,7 +14,7 @@ import { createQuestions } from './questions.js'
 import { pushTarget, pushToRemote } from './remotes.js'
 import { ai, pi, sdkArgs } from './sdk.js'
 import { projectFileTools } from './projectTools.js'
-import { sideAnchor, sideChatType } from './sideChat.js'
+import { beforeSelection, replyStream, sideAnchor, sideChatType } from './sideChat.js'
 import { webTools } from './web.js'
 
 // Pine owns the agent profile. ModelRuntime still uses Pi's models and credentials.
@@ -27,6 +27,7 @@ interface Run {
   cwd: string | null
   stopped: boolean
   manager?: SessionManager
+  stream?: ReturnType<typeof replyStream>
   titleController: AbortController
   session?: AgentSession
   questions: ReturnType<typeof createQuestions>
@@ -154,6 +155,15 @@ function toLines(message: Message): Line[] {
   return []
 }
 
+function entryLines(manager: SessionManager, entry: SessionMessageEntry) {
+  const lines = toLines(entry.message)
+  for (const line of lines) {
+    if (line.role === 'user' || line.role === 'assistant') line.messageId = entry.id
+    if (line.role === 'assistant') line.streamId = replyStream(manager, entry.parentId, entry.message.timestamp)?.id
+  }
+  return lines
+}
+
 function fileVersion(path: string) {
   const stat = statSync(path, { bigint: true })
   return [stat.ino, stat.size, stat.mtimeNs].join(':')
@@ -173,7 +183,7 @@ export function history(id: string, version?: string): History | null {
     if (entry.type === 'model_change') model = entry.provider + '/' + entry.modelId
     if (entry.type === 'thinking_level_change') level = entry.thinkingLevel
     if (entry.type !== 'message') continue
-    for (const line of toLines(entry.message)) {
+    for (const line of entryLines(manager, entry)) {
       if (line.role === 'tool') {
         const i = tools.get(line.callId)
         if (i !== undefined && line.output !== undefined) {
@@ -221,24 +231,20 @@ function validateNewId(id: string, folder: Folder) {
 }
 
 function sideChatSeed(folder: Folder, side: Prompt['side']) {
-  const anchor = sideAnchor(side)
-  if (!anchor || typeof side?.prefix !== 'string' || side.prefix.length !== anchor.start ||
-      stored.get(anchor.parentId)?.cwd !== folder) throw new Error('Invalid side chat selection or folder.')
+  const selection = sideAnchor(side)
+  if (!selection || typeof side?.prefix !== 'string' || side.prefix.length !== selection.start ||
+      stored.get(selection.parentId)?.cwd !== folder) throw new Error('Invalid side chat selection or folder.')
 
   // Snapshot only the conversation, never a coding agent's system prompt, tools or later turns.
-  const live = runs.get(anchor.parentId)?.manager
-  const parent = live ?? open(anchor.parentId)
+  const live = runs.get(selection.parentId)
+  const parent = live?.manager ?? open(selection.parentId)
+  const { entries, anchor } = beforeSelection(parent, selection, live?.stream)
   const conversation: { role: string; text: string }[] = []
   let message = 0
-  let sourceRole: string | undefined
-  previous: for (const entry of parent.getBranch()) {
+  for (const entry of entries) {
     if (entry.type !== 'message') continue
     for (const line of toLines(entry.message)) {
       if (line.role === 'user' || line.role === 'assistant') {
-        if (message === anchor.message) {
-          sourceRole = line.role
-          break previous
-        }
         conversation.push({ role: line.role, text: line.text })
         message++
       } else if (line.role === 'tool' && line.clarification) {
@@ -248,9 +254,7 @@ function sideChatSeed(folder: Folder, side: Prompt['side']) {
       }
     }
   }
-  // A live assistant reply isn't in the saved branch until Pi finishes the message.
-  if (!sourceRole && live) sourceRole = 'assistant'
-  if (message !== anchor.message || sourceRole !== anchor.role) {
+  if (message !== anchor.message) {
     throw new Error('The original conversation has changed. Select the text again.')
   }
   conversation.push({ role: anchor.role, text: side.prefix + anchor.text })
@@ -489,28 +493,37 @@ export async function prompt(input: Prompt, emit: (update: Update) => void) {
   const flush = () => {
     clearTimeout(timer)
     timer = undefined
-    if (delta) emit({ id, type: 'delta', text: delta })
+    if (delta) emit({ id, type: 'delta', text: delta, streamId: run.stream?.id })
     delta = ''
   }
   const status = (text: string) => emit({ id, type: 'status', text })
   const onEvent = (e: AgentSessionEvent) => {
     if (e.type === 'message_update' && e.assistantMessageEvent.type === 'text_delta') {
+      const manager = run.manager!
+      run.stream ??= replyStream(manager, manager.getLeafId(), e.assistantMessageEvent.partial.timestamp)
       delta += e.assistantMessageEvent.delta
       timer ??= setTimeout(flush, 32)
     } else if (e.type === 'message_end') {
       flush()
+      run.stream = undefined
       if (created && !side && !naming && !run.stopped && run.session?.model && !run.session.sessionName && e.message.role === 'user') {
         titleRequest ??= suggestTitle(run.session.modelRuntime, run.session.model, input, titleSignal)
         naming = nameSession(titleRequest, input, titleSignal, emit, pendingRename).catch(() => {})
       }
-      for (const line of toLines(e.message)) {
-        if (line.role === 'user') {
-          // Delivery order can differ from send order. Only reuse known, attachment-free input.
-          lastUser = promptSummaries.get(line.text)
-          line.text = lastUser ?? line.text
+      // Pi appends the entry synchronously just after notifying message_end subscribers.
+      queueMicrotask(() => {
+        const manager = run.manager!
+        const entry = manager.getLeafEntry()
+        const lines = entry?.type === 'message' && entry.message === e.message ? entryLines(manager, entry) : toLines(e.message)
+        for (const line of lines) {
+          if (line.role === 'user') {
+            // Delivery order can differ from send order. Only reuse known, attachment-free input.
+            lastUser = promptSummaries.get(line.text)
+            line.text = lastUser ?? line.text
+          }
+          emit({ id, type: 'line', line })
         }
-        emit({ id, type: 'line', line })
-      }
+      })
     } else if (e.type === 'queue_update') {
       emit({ id, type: 'queue', steering: e.steering.map(preview), followUp: e.followUp.map(preview) })
     } else if (e.type === 'tool_execution_start') status('Running ' + e.toolName)
