@@ -32,13 +32,25 @@ export function Close({ onClick }: { onClick: () => void }) {
   return <button title="Close" aria-label="Close" className="icon" onClick={onClick}><X/></button>
 }
 
-export function CopyText({ text }: { text: string }) {
-  const [copied, set] = useState(false)
-  return <button className="icon copy" title={copied ? 'Copied' : 'Copy'} onClick={async () => {
+export function useCopyText() {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  async function copy(text: string) {
+    setCopied(false)
     await navigator.clipboard.writeText(text)
-    set(true)
-    setTimeout(() => set(false), 1400)
-  }}>{copied ? <Check/> : <Copy/>}</button>
+    window.clearTimeout(timer.current)
+    setCopied(true)
+    timer.current = window.setTimeout(() => setCopied(false), 1400)
+  }
+  return { copied, copy }
+}
+
+export function CopyText({ text }: { text: string }) {
+  const { copied, copy } = useCopyText()
+  return <button className="icon copy" title={copied ? 'Copied' : 'Copy'} onClick={() => copy(text)}>
+    {copied ? <Check/> : <Copy/>}
+  </button>
 }
 
 export function Diff({ text }: { text: string }) {
