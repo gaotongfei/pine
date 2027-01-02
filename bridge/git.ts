@@ -128,12 +128,39 @@ export async function projects(paths: string[]): Promise<Record<string, Project>
   return Object.fromEntries(await Promise.all(folders.map(async cwd => [cwd, await group(cwd)] as const)))
 }
 
-async function changes(root: string): Promise<Change[]> {
-  const raw = await git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames')
-  return raw.split('\0').filter(Boolean).map(record => ({
-    status: record.slice(0, 2).trim(),
-    path: record.slice(3),
-  }))
+type LocatedChange = { file: Change; prefix: string }
+
+async function changes(root: string, target = '', prefix = ''): Promise<LocatedChange[]> {
+  const raw = await git(root, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--no-renames')
+  const files: LocatedChange[] = []
+  for (const record of raw.split('\0')) {
+    if (record.startsWith('? ')) {
+      files.push({ file: { path: prefix + record.slice(2), status: '??' }, prefix })
+      continue
+    }
+    // With renames disabled, v2 has 8 fields before ordinary paths and 10 before unmerged paths.
+    const fields = record.split(' ')
+    const [type, xy, sub] = fields
+    if (type !== '1' && type !== 'u') continue
+    const name = fields.slice(type === 'u' ? 10 : 8).join(' ')
+    const path = prefix + name
+    const entry = { file: { path, status: xy.replaceAll('.', '') }, prefix }
+    // S<c><m><u> distinguishes a changed commit from modified or untracked contents.
+    if (sub[0] !== 'S' || sub.slice(2) === '..') {
+      files.push(entry)
+      continue
+    }
+    if (target && target !== name && !target.startsWith(name + '/')) continue
+    const child = join(root, name)
+    let nested: LocatedChange[] = []
+    try {
+      // A missing checkout can resolve back to the parent. Only enter the exact Git-reported worktree.
+      if (await repositoryRoot(child) === child) nested = await changes(child, target.slice(name.length + 1), path + '/')
+    } catch { /* Keep the gitlink visible if the checkout becomes unavailable. */ }
+    if (!nested.length || sub[1] === 'C' || xy !== '.M') files.push(entry)
+    for (const item of nested) files.push(item)
+  }
+  return files
 }
 
 async function localBranches(cwd: string) {
@@ -141,13 +168,17 @@ async function localBranches(cwd: string) {
   return raw.split('\n').filter(Boolean)
 }
 
-export async function repository(cwd: string): Promise<Repository | null> {
-  const root = await git(cwd, 'rev-parse', '--show-toplevel').then(s => s.trimEnd()).catch(error => {
+async function repositoryRoot(cwd: string) {
+  return git(cwd, 'rev-parse', '--show-toplevel').then(s => s.replace(/\n$/, '')).catch(error => {
     // Only a genuine non-repository should default to editing in place. Broken
     // checkouts, missing Git and permission errors require an explicit choice.
     if (error.stderr?.includes('not a git repository (or any')) return null
     throw error
   })
+}
+
+export async function repository(cwd: string): Promise<Repository | null> {
+  const root = await repositoryRoot(cwd)
   if (!root) return null
   const [current, branches, worktrees, files] = await Promise.all([
     git(root, 'branch', '--show-current'),
@@ -160,7 +191,7 @@ export async function repository(cwd: string): Promise<Repository | null> {
     root, branch: branch || 'Detached HEAD',
     // An unborn branch has a name but no ref. A detached HEAD has no branch name.
     hasHead: !branch || branches.includes(branch),
-    branches, changes: files, trees: parseTrees(worktrees),
+    branches, changes: files.map(({ file }) => file), trees: parseTrees(worktrees),
   }
 }
 
@@ -281,16 +312,22 @@ export async function renameTaskBranch({ root, worktree, branch }: Required<Proj
 }
 
 export async function patch({ cwd, path }: { cwd: string; path: string }) {
-  const repo = await repository(cwd)
-  const file = repo?.changes.find(change => change.path === path)
-  if (!repo || !file) throw new Error('File is no longer changed. Refresh changes.')
+  const root = await repositoryRoot(cwd)
+  const change = root && (await changes(root, path)).find(({ file }) => file.path === path)
+  if (!root || !change) throw new Error('File is no longer changed. Refresh changes.')
+  const { file, prefix } = change
+  const dir = join(root, prefix)
+  const name = path.slice(prefix.length)
   const flags = ['diff', '--no-ext-diff', '--no-textconv', '--no-color']
-  if (file.status !== '??' && repo.hasHead) {
-    return git(repo.root, ...flags, 'HEAD', '--', path)
-  }
+  if (prefix) flags.push(`--src-prefix=a/${prefix}`, `--dst-prefix=b/${prefix}`)
+  const head = file.status !== '??' && await git(dir, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(error => {
+    if (error.code === 1) return null // Unborn branch.
+    throw error
+  })
+  if (head) return git(dir, ...flags, 'HEAD', '--', name)
   // New files are absent from the index. --no-index returns 1 for differences.
   try {
-    return await git(repo.root, ...flags, '--no-index', '--', '/dev/null', path)
+    return await git(dir, ...flags, '--no-index', '--', '/dev/null', name)
   } catch (err) {
     const result = err as { code: number; stdout?: string }
     if (result.code === 1 && result.stdout !== undefined) return result.stdout

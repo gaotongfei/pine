@@ -123,6 +123,67 @@ function commitProject() {
   return { cwd, git }
 }
 
+function submoduleProject() {
+  const source = commitProject()
+  writeFileSync(join(source.cwd, 'a file.txt'), 'original\n')
+  writeFileSync(join(source.cwd, 'old'), 'removed\n')
+  source.git('add', '.')
+  source.git('commit', '-qm', 'initial')
+  const { cwd, git } = commitProject()
+  const add = (dir, path) => git('-C', dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source.cwd, path)
+  add('.', 'wallet')
+  git('commit', '-qm', 'track wallet')
+  return { cwd, git, add }
+}
+
+test('Changes lists and diffs files inside a dirty submodule, not just its gitlink', async () => {
+  const { cwd, git } = submoduleProject()
+  const wallet = join(cwd, 'wallet')
+  git('-C', wallet, 'switch', '-q', '--detach')
+  const path = 'wallet/-new file'
+  writeFileSync(join(cwd, path), 'new content\n')
+  assert.deepEqual((await repository(cwd)).changes, [{ path, status: '??' }])
+  assert.match(await patch({ cwd, path }), /\+new content/)
+  await assert.rejects(manage({ cwd, action: 'create', value: 'other' }, () => []), /Commit or stash/)
+
+  writeFileSync(join(cwd, 'a file.txt'), 'parent only\n')
+  writeFileSync(join(wallet, 'a file.txt'), 'staged\n')
+  git('-C', wallet, 'add', 'a file.txt')
+  writeFileSync(join(wallet, 'a file.txt'), 'edited\n')
+  rmSync(join(wallet, 'old'))
+  const { changes } = await repository(cwd)
+  assert.deepEqual(changes, [
+    { path: 'wallet/a file.txt', status: 'MM' }, { path: 'wallet/old', status: 'D' },
+    { path, status: '??' }, { path: 'a file.txt', status: '??' },
+  ])
+  assert.match(await patch({ cwd, path: 'wallet/a file.txt' }), /-original\n\+edited/)
+  assert.match(await patch({ cwd, path: 'wallet/old' }), /-removed/)
+  assert.match(await patch({ cwd, path: 'a file.txt' }), /\+parent only/)
+  await assert.rejects(patch({ cwd, path: 'wallet/../a file.txt' }), /no longer changed/)
+  rmSync(join(cwd, path))
+  await assert.rejects(patch({ cwd, path }), /no longer changed/)
+  assert.deepEqual((await commitPreview(cwd)).files, [{ path: 'a file.txt', status: 'A' }])
+  assert.equal(git('-C', wallet, 'show', ':a file.txt'), 'staged')
+})
+
+test('Changes preserves submodule commit updates alongside nested dirty files', async () => {
+  const { cwd, git, add } = submoduleProject()
+  add('wallet', 'libs/inner module')
+  git('-C', 'wallet', '-c', 'user.name=Pine', '-c', 'user.email=pine@example.invalid', 'commit', '-qm', 'add nested module')
+  const pointer = { path: 'wallet', status: 'M' }
+  assert.deepEqual((await repository(cwd)).changes, [pointer])
+  const path = 'wallet/libs/inner module/a file.txt'
+  writeFileSync(join(cwd, path), 'nested\n')
+  const edited = { path, status: 'M' }
+  assert.deepEqual((await repository(cwd)).changes, [pointer, edited])
+  assert.match(await patch({ cwd, path: 'wallet' }), /Subproject commit/)
+  assert.match(await patch({ cwd, path }), /-original\n\+nested/)
+  git('add', 'wallet')
+  assert.deepEqual((await repository(cwd)).changes, [{ ...pointer, status: 'MM' }, edited])
+  git('commit', '-qm', 'update wallet')
+  assert.deepEqual((await repository(cwd)).changes, [edited])
+})
+
 test('Commit previews without staging and commits all new, edited and deleted files when the index is clean', async () => {
   const { cwd, git } = commitProject()
   writeFileSync(join(cwd, '.gitignore'), 'private.txt\n')
