@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
-  ChevronRight, Files, Folder, GitBranch, GitCommitHorizontal, LoaderCircle, MessageCircle, PanelLeft,
+  ChevronRight, Files, Folder, GitCommitHorizontal, LoaderCircle, MessageCircle, PanelLeft,
 } from 'lucide-react'
 import { isProjectChat, isStartedCodingTask, type API, type PullRequestTarget, type Repository } from '../shared/protocol'
 import { ConnectAccount } from './Accounts'
+import { BranchMenu } from './BranchMenu'
 import { request } from './bridge'
 import { Close, PineMark } from './common'
 import { Composer } from './Composer'
@@ -17,14 +18,14 @@ import { ResizablePanel } from './ResizablePanel'
 import { archiveSession, readWorktreeChoice, sidebarHistory, type ArchiveWorktree } from './sessionArchive'
 import { ArchiveDialog, RemoveProjectDialog, SearchDialog, Settings, Sidebar, WorktreeTag, type DialogName } from './Sidebar'
 import { Transcript } from './Transcript'
-import { isDraft, nameOf, reason, usePine, type Task, type Workspace } from './usePine'
+import { isDraft, nameOf, reason, usePine, type Task } from './usePine'
 import './styles.css'
 
 function App() {
   const [pinned, setPinned] = useState<string[]>(() => JSON.parse(localStorage.projects || '[]'))
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision(r => r + 1)
-  const [panel, showPanel] = useState<'changes' | 'file' | 'git' | { side: string }>()
+  const [panel, showPanel] = useState<'changes' | 'file' | { side: string }>()
   const pine = usePine(pinned, refresh, typeof panel === 'object' ? panel.side : undefined)
   const { task, side, running, sessions, newTask, setError, projectOf, runtime } = pine
   const { cwd } = task
@@ -109,20 +110,18 @@ function App() {
       .then(() => { removed(tree.path); refresh() })
       .catch(e => setError(`Session archived. Could not delete worktree “${tree.branch}”: ${reason(e)}`))
   }
-  function project(path: string, moveDraft = false, workspace?: Workspace) {
-    setPinned(paths => [path, ...paths.filter(f => f !== path)])
-    newTask(path, moveDraft, workspace)
-  }
   async function pick(moveDraft = false) {
     try {
       const path = await open({ directory: true, multiple: false, title: 'Choose a project folder' })
-      if (path) project(path, moveDraft)
+      if (!path) return
+      setPinned(paths => [path, ...paths.filter(f => f !== path)])
+      newTask(path, moveDraft)
     } catch (e) { setError(reason(e)) }
   }
-  function togglePanel(next: 'changes' | 'git') {
+  function toggleChanges() {
     if (!repo) return
     refresh()
-    showPanel(next === panel || (next === 'changes' && filesOpen) ? undefined : next)
+    showPanel(filesOpen ? undefined : 'changes')
   }
 
   useEffect(() => {
@@ -146,7 +145,7 @@ function App() {
         case 'n': newTask(null); break
         case 'o': void pick(); break
         case 'b': showSidebar(!sidebar); break
-        case 'd': if (!e.shiftKey) return; togglePanel('changes'); break
+        case 'd': if (!e.shiftKey) return; toggleChanges(); break
         case ',': setDialog('settings'); break
         default: return
       }
@@ -177,10 +176,9 @@ function App() {
           </button>}
           {repo.branches.includes(repo.branch) && <RemoteActions key={`${repo.root}:${repo.branch}`} repo={repo}
             taskId={coding ? task.id : undefined} onCreate={pr => setDialog({ pr })} onError={setError} refresh={refresh}/>}
-          <button className={'pick ' + (panel === 'git' ? 'selected' : '')}
-            title="Branches and worktrees" onClick={() => togglePanel('git')}><GitBranch/><span className="truncate">{repo.branch}</span></button>
+          <BranchMenu key={repo.branch} repo={repo} onError={setError}/>
           <button className={'icon changes ' + (filesOpen ? 'selected' : '')}
-            title="Review changes (⌘⇧D)" onClick={() => togglePanel('changes')}>
+            title="Review changes (⌘⇧D)" onClick={toggleChanges}>
             <Files/>{repo.changes.length > 0 && <small>{repo.changes.length}</small>}
           </button>
         </div>}
@@ -227,10 +225,9 @@ function App() {
             <Composer pine={pine} side={side} connectAccount={connectAccount} finding={finding}/>
           </section>
         </ResizablePanel>}
-        {typeof panel === 'string' && cwd && (repo || panel === 'file') && <GitPanel key={filesOpen ? task.id : 'git'} cwd={cwd} repo={repo}
+        {typeof panel === 'string' && cwd && (repo || panel === 'file') && <GitPanel key={task.id} cwd={cwd} repo={repo}
           view={panel} select={showPanel} file={file?.id === task.id ? file : undefined}
-          refresh={refresh} close={() => showPanel(undefined)} open={path => project(path, false, 'local')}
-          removed={removed}/>}
+          refresh={refresh} close={() => showPanel(undefined)}/>}
       </div>
     </main>
     {dialog === 'commit' && <CommitDialog id={task.id} model={pine.model} close={() => setDialog(undefined)} refresh={refresh}/>}

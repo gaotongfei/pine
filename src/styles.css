@@ -143,6 +143,8 @@ header:has(.pull-request, .commit-button, .push-branch) .crumbs { flex: 1; conta
 .crumbs > * { pointer-events: none }
 .header-actions { margin-left: auto; gap: 5px; flex-shrink: 0 }
 .header-actions .pick { max-width: 155px; margin-right: 3px }
+.branch-menu { position: relative }
+.branch-menu .popover { inset: calc(100% + 6px) 0 auto auto; z-index: 6; width: 184px; border-radius: 9px }
 .commit-button, .push-branch, .pull-request { height: 26px; padding: 0 7px; gap: 5px; font-size: 12px; font-weight: 520; color: var(--mint); background: color-mix(in srgb, currentColor 8%, transparent) }
 .pull-request[data-status=Draft], .pull-request[data-status=Create] { color: var(--sub) }
 .pull-request[data-status=Merged] { color: #c5a5fa }
@@ -197,7 +199,7 @@ h1 { font-size: clamp(22px, 4.3cqw, 28px); line-height: 1.24; font-weight: 540; 
 .stop svg { width: 12px; height: 12px }
 .under-bar { display: flex; gap: 11px; align-items: center; color: var(--dim); margin-top: 7px; font-size: 11.5px; padding-left: 1px }
 .under-bar .picker:first-child { flex-shrink: 1 }
-.under-bar .option:disabled { opacity: .55 }
+.under-bar .option:disabled, .branch-menu .option:disabled { opacity: .55 }
 .under-bar .pick { color: var(--sub); font-size: 11.5px; padding: 0 6px }
 .under-bar .pick svg { width: 13px }
 .under-bar > span { border-left: 1px solid var(--border); padding-left: 11px; line-height: 1 }
@@ -292,7 +294,7 @@ h1 { font-size: clamp(22px, 4.3cqw, 28px); line-height: 1.24; font-weight: 540; 
 .option { font-size: 12px; width: 100%; padding: 8px 9px; text-align: left; justify-content: flex-start; gap: 9px }
 .option svg, .option svg:last-child { width: 14px; height: 14px }
 .option svg.lucide-check { color: var(--mint); margin-left: auto }
-.option small, .tree small { display: block; margin-top: 3px }
+.option small { display: block; margin-top: 3px }
 dialog { padding: 0; width: 516px; max-height: 86vh; outline: none; overflow: auto; border-radius: 14px }
 dialog::backdrop { background: #0007 }
 .search-input, .dialog-heading, .dialog-foot { display: flex; align-items: center; gap: 11px; padding: 14px 16px; border-bottom: 1px solid var(--edge) }
@@ -327,7 +329,7 @@ dialog::backdrop { background: #0007 }
 .commit-files .row { line-height: 1.9; user-select: text; -webkit-user-select: text }
 .settings { padding: 17px 20px; font-size: 12.5px }
 .settings .row { min-height: 30px }
-.intro p, .settings p, .git-panel form p { line-height: 1.6; color: var(--sub); font-size: 12px }
+.intro p, .settings p { line-height: 1.6; color: var(--sub); font-size: 12px }
 .intro p { max-width: min(350px, 85cqw); margin: 12px auto }
 .runtime-actions { margin-top: 8px; flex-wrap: wrap }
 .accounts { border-bottom: 1px solid var(--edge); margin-bottom: 15px }
@@ -396,17 +398,7 @@ p[role=status] { overflow-wrap: anywhere; max-height: 80px; overflow: auto; user
 .file-source [aria-current] { background: #90e1bb1a; color: var(--strong); box-shadow: inset 2px 0 var(--mint) }
 .file-source [aria-current]::before { color: var(--mint) }
 .panel-body { overflow-y: auto; min-height: 0; padding: 10px 8px }
-.panel-body .section-label:first-child { margin-top: 0 }
 .panel-body .nav { font-size: 12px }
-.panel-body .nav:disabled { color: var(--sub) }
-.panel-body .row { gap: 5px }
-.tree .nav { flex: 1; height: 44px }
-.tree .nav svg:last-child { margin-left: auto }
-.git-panel form, .confirm { padding: 12px; margin-top: 10px; background: var(--hover); border-radius: 8px; font-size: 12px; line-height: 1.5 }
-.git-panel form input { background: var(--side); padding: 8px; border: 1px solid var(--border); border-radius: 5px; margin: 8px 0 }
-.git-panel form input:focus { border-color: #90e1bb99 }
-.panel-body .actions { margin: 18px 10px }
-.confirm .row { margin-top: 9px }
 .file-diff .nav { gap: 6px }
 .file-diff svg { width: 13px }
 .file-diff code { font-size: 11px; margin-left: auto }
